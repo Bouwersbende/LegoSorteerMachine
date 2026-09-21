@@ -6,6 +6,7 @@
 	import Spinner from './Spinner.svelte';
 	import Modal from './Modal.svelte';
 	import PieceCorrection from './PieceCorrection.svelte';
+	import BrickognizeUploads from './BrickognizeUploads.svelte';
 	import PieceStatusBadge from './PieceStatusBadge.svelte';
 	import { fetchPieceImageState, type DisplayImage } from './records/piece-images';
 	import { sortingProfileStore } from '$lib/stores/sortingProfile.svelte';
@@ -1058,6 +1059,10 @@
 				</div>
 			</div>
 		{/if}
+
+		{#key correctingSummary.uuid}
+			<BrickognizeUploads uuid={correctingSummary.uuid} endpointBase={effectiveBase()} />
+		{/key}
 
 		<PieceCorrection
 			piece={correctingSummary}

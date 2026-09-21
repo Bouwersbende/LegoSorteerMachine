@@ -51,6 +51,26 @@ _STRAY_MISC_S = 4.0
 # pushing the clump out of the drop zone without a gap to size against.
 _STAGE_STEP_DEG = 25.0
 
+# Als er meerdere stukjes tegelijk in de wachtrij staan (multi-drop-situatie),
+# ejecten/stagen we bewust langzamer dan normaal, in hele kleine stapjes —
+# GEEN vooraf-berekende "veilige afstand" (bleek te star: werkte alleen bij
+# >=40 graden tussenruimte). In plaats daarvan: elke stap is klein en vast,
+# en elke volgende tick beslist opnieuw, met verse gap_to_exit-waarden voor
+# ALLE stukjes (via de normale _observe()-cyclus), hoe de volgende stap eruit
+# ziet — nooit een afstand "onthouden" voor meerdere stappen vooruit.
+_MULTI_PIECE_SPEED_FACTOR = 0.69  # 10% van de normale snelheid
+_MULTI_DRAIN_STEP_DEG = 3.0       # kleine, vaste stap tijdens multi-drain
+
+_CLASSIFY_MAX_RETRIES = 2
+
+# Hoe dicht (in graden, gap_to_exit-verschil) het voorste stukje bij het
+# eerstvolgende stukje moet liggen om als "multi-drop" te gelden — ELKE
+# tick opnieuw berekend met verse gap_to_exit-waarden, geen eenmalige/
+# vastzittende vlag. Puur gebaseerd op AANTAL stukjes (zoals hiervoor) zou
+# ook 2 stukjes ver-uit-elkaar op het kanaal als "multi-drop" behandelen,
+# wat onnodig traag/voorzichtig is voor een volkomen normale situatie.
+_MULTI_DROP_PROXIMITY_DEG = 30.0
+
 # Safety ceilings so a move that never resolves can't wedge the machine forever.
 _EJECT_TIMEOUT_S = 15.0
 _STAGE_TIMEOUT_S = 15.0
@@ -100,6 +120,8 @@ class _TrackedPiece:
         # ids together as one logical multi-drop (None when not a multi-drop).
         self.double_feed = False
         self.multi_drop_group: Optional[int] = None
+        self.classify_retries = 0
+        self.is_merged_multi = False
 
     @property
     def known_object(self) -> Optional[KnownObject]:
@@ -126,20 +148,33 @@ class TwoPieceClassificationChannel(Rev01BaseState):
         - photograph the drop piece (drop zone only), classify off-thread |
         - aim the chute for the head once it's classified                 |
         - feeder may add a piece only here (drop clear + stopped)         |
-        - ROTATE when there is a captured drop piece AND                  |
-            (no head            -> STAGING, or                            |
-             head is ready      -> EJECTING)                              |
+        - ROTATE, PRIORITY ORDER (never both at once — see below):        |
+            1. forward zone occupied + head ready  -> EJECTING            |
+            2. forward zone EMPTY + drop piece captured -> STAGING        |
+            (forward occupied but head not ready yet -> wait)             |
                                                                           |
       EJECTING (moving) -- push the head off the fall-off                 |
         - done when its track id is gone -> commit it to distribution     |
-          -> STAGING                                                      |
+          -> WAITING (re-checks the forward zone from scratch — a second  |
+             or third forward piece gets drained the same way, one at a   |
+             time, before anything new is ever staged)                    |
                                                                           |
-      STAGING (moving) -- advance until the DROP ZONE IS CLEAR (whole     |
+      STAGING (moving) -- only ever entered with the forward zone         |
+        confirmed empty. Advance until the DROP ZONE IS CLEAR (whole      |
         clump leaves drop) -> WAITING ------------------------------------+
+
+    Ejecting and staging deliberately never share one rotation: a piece
+    already sitting in precise must never get dragged along by a motor move
+    that was only sized to converge some OTHER (older) head onto the
+    fall-off. Each eject is its own stop-start cycle; a new piece only enters
+    precise once nothing is left ahead of it. ``_maxSafeMove`` is the
+    additional per-move guard: even a single eject/stage move is capped so it
+    can never push a DIFFERENT already-waiting piece past its own safety
+    margin around the exit zone.
 
     "Ready" for the head = classified AND the distribution chute is aimed for it.
     A multi-drop's pieces stay distinct but share a ``multi_drop_group`` id and
-    all route to misc, draining one per cycle.
+    all route to misc, draining one per cycle — each still gets its own eject.
 
     The single-piece SIMPLE_STATE_MACHINE_REV01 path is untouched.
     """
@@ -187,6 +222,54 @@ class TwoPieceClassificationChannel(Rev01BaseState):
     def phaseName(self) -> str:
         return self._phase.value
 
+    def _aimChuteAtMiscBeforeClear(self) -> None:
+        """GEPATCHT: vlak vóór een geforceerde stall-clear-rotatie, richt de
+        chute EERST expliciet op het bakje dat 'overig' of 'misc' toegewezen
+        heeft gekregen — zodat stukjes die tijdens deze noodgreep vallen
+        (waar geen normale, per-stukje bakje-toewijzing gebeurt) in overig/
+        misc terechtkomen i.p.v. in een willekeurig, ander echt bakje.
+        Hergebruikt de ENIGE, al-bestaande Chute-instantie (irl.chute) —
+        maakt GEEN eigen, aparte Chute aan (dat zou de positie-tracking uit
+        sync kunnen laten lopen met het echte, lopende systeem)."""
+        try:
+            from irl.bin_layout import getBinLayout
+            from subsystems.distribution.chute import BinAddress
+
+            chute = getattr(self.irl, "chute", None)
+            if chute is None:
+                return
+            layout = getBinLayout()
+            doel_categorieen = {"overig", "misc"}
+            for layer_idx, layer in enumerate(layout.layers):
+                # GEPATCHT: layer.sections is List[List[str]] — elke "bin" is
+                # gewoon een lijst met category_ids, GEEN apart Bin-object
+                # met een .bins/.category_ids-attribuut.
+                for section_idx, section in enumerate(layer.sections):
+                    for bin_idx, bin_category_ids in enumerate(section):
+                        if doel_categorieen & set(bin_category_ids):
+                            address = BinAddress(
+                                layer_index=layer_idx,
+                                section_index=section_idx,
+                                bin_index=bin_idx,
+                            )
+                            chute.moveToBin(address)
+                            self.logger.warning(
+                                f"{LOG_TAG} stall auto-clear: chute vooraf naar "
+                                f"overig/misc-bakje gericht (layer={layer_idx}, "
+                                f"section={section_idx}, bin={bin_idx})"
+                            )
+                            return
+            self.logger.warning(
+                f"{LOG_TAG} stall auto-clear: geen bakje met overig/misc "
+                f"gevonden — chute NIET vooraf gericht, stukjes kunnen in een "
+                f"willekeurig bakje vallen"
+            )
+        except Exception as exc:
+            self.logger.warning(
+                f"{LOG_TAG} stall auto-clear: kon chute niet vooraf op "
+                f"overig/misc richten: {exc}"
+            )
+
     def attemptStallAutoClear(self, *, max_output_deg: float) -> ChannelClearResult:
         """Forced recovery for a wedged channel: rotate forward (occupancy-checked,
         blocking) until perception sees the channel empty or the budget runs out.
@@ -203,6 +286,9 @@ class TwoPieceClassificationChannel(Rev01BaseState):
                     f"{LOG_TAG} stall auto-clear: committed placed head "
                     f"track={placed.track_id} to distribution"
                 )
+        # GEPATCHT: richt de chute EERST op overig/misc, vóórdat de
+        # geforceerde rotatie begint — zie _aimChuteAtMiscBeforeClear().
+        self._aimChuteAtMiscBeforeClear()
         result = clearChannelByAdvancing(
             self.gc,
             self.irl,
@@ -248,12 +334,12 @@ class TwoPieceClassificationChannel(Rev01BaseState):
 
         # Classification results arrive on background threads — apply them every
         # tick regardless of phase.
-        self._applyResults(now)
+        self._applyResults(perception_service, now)
 
         if self._phase == _Phase.WAITING:
             if stopped:
                 self._captureDropPieces(perception_service, now)
-                self._aimChuteForHead(now)
+                self._aimChuteForHead(perception_service, now)
                 self._maybeStartRotation()
         elif self._phase == _Phase.EJECTING:
             self._ejecting(state, stopped, now)
@@ -278,6 +364,8 @@ class TwoPieceClassificationChannel(Rev01BaseState):
             tp.bbox = (int(b[0]), int(b[1]), int(b[2]), int(b[3]))
             tp.gap_to_exit = po.com_forward_to_exit_deg
             tp.last_seen = now
+            if po.is_merged_multi:
+                tp.is_merged_multi = True
             # Watchdog progress: the piece physically moved a substantial amount.
             if tp.gap_to_exit is not None:
                 gap = float(tp.gap_to_exit)
@@ -334,6 +422,7 @@ class TwoPieceClassificationChannel(Rev01BaseState):
             self.logger.info(f"{LOG_TAG} retired piece track={tid}")
 
     def _flagDoubleFeeds(self, state) -> None:
+        return
         drop = [tp for tp in self._pieces.values() if tp.zone == _ZONE_DROP]
         frame_ts = float(getattr(state, "ts", 0.0))
         if frame_ts != self._multi_drop_last_ts:
@@ -395,6 +484,41 @@ class TwoPieceClassificationChannel(Rev01BaseState):
             return None
         return min(drop, key=lambda tp: tp.gap_to_exit if tp.gap_to_exit is not None else 1e9)
 
+    def _isMultiPieceDrain(self) -> bool:
+        """True specifiek als het voorste (head) stukje minder dan
+        _MULTI_DROP_PROXIMITY_DEG van het eerstvolgende forward-stukje af
+        ligt — dus ECHT dicht bij elkaar in/rond de precisie-zone, niet
+        zomaar 'er zijn toevallig 2+ stukjes ergens op het hele kanaal'.
+        Elke aanroep herberekend met de op dat moment verse gap_to_exit-
+        waarden (geen vastgezette toestand)."""
+        fwd = sorted(
+            (
+                tp for tp in self._pieces.values()
+                if tp.zone != _ZONE_DROP and tp.gap_to_exit is not None
+            ),
+            key=lambda tp: tp.gap_to_exit,
+        )
+        if len(fwd) < 2:
+            return False
+        return (fwd[1].gap_to_exit - fwd[0].gap_to_exit) < _MULTI_DROP_PROXIMITY_DEG
+
+    def _maxSafeMove(self, exclude: Optional["_TrackedPiece"]) -> float:
+        """Begrens een beweging zodat GEEN ENKEL ander, al-wachtend stukje
+        onbedoeld voorbij de exit-zone wordt geduwd.
+
+        Bij 1 stukje (geen andere wachtenden): geen extra begrenzing nodig.
+
+        Bij meerdere stukjes: GEEN vooraf-berekende 'veilige afstand' op basis
+        van een momentopname (bleek onveilig bij <40 graden tussenruimte) —
+        in plaats daarvan een hele kleine, vaste stap. Elke tick, zolang het
+        platform tussendoor stilstaat, wordt _observe() opnieuw aangeroepen
+        (zie step()) en dus zijn gap_to_exit-waarden voor ALLE stukjes vers —
+        de volgende stap wordt dus altijd met actuele data bepaald, nooit met
+        een afstand die aan het begin van een langere beweging is vastgezet."""
+        if not self._isMultiPieceDrain():
+            return float("inf")
+        return _MULTI_DRAIN_STEP_DEG
+
     # -------------------------------------------- capture / classify / aim chute
 
     def _captureDropPieces(self, perception_service, now: float) -> None:
@@ -419,6 +543,19 @@ class TwoPieceClassificationChannel(Rev01BaseState):
             if done:
                 tp.capture_done = True
                 self.noteProgress()
+                if tp.is_merged_multi:
+                    tp.result_applied = True
+                    self.logger.warning(
+                        f"{LOG_TAG} track={tp.track_id} is merged (2+ detecties "
+                        f"samengevoegd) — classificatie overgeslagen, naar default"
+                    )
+                    self._ensureKnownObject(tp)
+                    obj = tp.known_object
+                    if obj is not None:
+                        obj.classification_status = ClassificationStatus.unknown
+                        obj.part_id = None
+                        tp.worker.emitKnownObject()
+                    continue
                 ctx.classify_started_at = now
                 caps = list(ctx.captured_crops)
                 if caps:
@@ -430,9 +567,37 @@ class TwoPieceClassificationChannel(Rev01BaseState):
                     f"({len(caps)} crops, stop={reason}); classifying"
                 )
 
-    def _applyResults(self, now: float) -> None:
+    def _retryWithFreshCapture(self, perception_service, tp: "_TrackedPiece", now: float) -> None:
+        raw = perception_service.read_bboxes_and_frame(4)
+        ctx = tp.worker.ctx
+        if raw is not None:
+            _bboxes, perc_frame = raw
+            self._cropBurstFrame(tp.worker, tp.bbox, perc_frame)
+        with ctx.classify_lock:
+            ctx.classification_result = None
+            ctx.classification_error = None
+        ctx.classify_started_at = now
+        caps = list(ctx.captured_crops)
+        if caps:
+            tp.worker.spawnClassifyThread(caps)
+
+    def _applyResults(self, perception_service, now: float) -> None:
         for tp in self._pieces.values():
             if tp.result_applied or tp.double_feed:
+                continue
+            if tp.is_merged_multi:
+                self.logger.warning(
+                    f"{LOG_TAG} track={tp.track_id} is merged (laat ontdekt, "
+                    f"na classificatiestart) — resultaat overschreven naar default"
+                )
+                self._ensureKnownObject(tp)
+                obj = tp.known_object
+                if obj is not None:
+                    obj.classification_status = ClassificationStatus.unknown
+                    obj.part_id = None
+                    tp.worker.emitKnownObject()
+                tp.result_applied = True
+                self.noteProgress()
                 continue
             ctx = tp.worker.ctx
             if ctx.classify_started_at == 0.0:
@@ -440,17 +605,52 @@ class TwoPieceClassificationChannel(Rev01BaseState):
             with ctx.classify_lock:
                 result = ctx.classification_result
                 error = ctx.classification_error
-            if result is not None or error is not None:
+            if result is not None:
                 tp.worker.updateKnownObjectWithResult(result, error)
-                tp.result_applied = True
-                self.noteProgress()
+                # GEPATCHT: een geldig antwoord van Brickognize zonder match
+                # (not_found — "echt onherkend", geen netwerk/API-fout) kreeg
+                # nooit een retry, in tegenstelling tot echte fouten. Geef
+                # het ook een verse-foto-kans voordat het definitief blijft.
+                obj = tp.known_object
+                is_not_found = (
+                    obj is not None
+                    and obj.classification_status == ClassificationStatus.not_found
+                )
+                if is_not_found and tp.classify_retries < _CLASSIFY_MAX_RETRIES:
+                    tp.classify_retries += 1
+                    self.logger.warning(
+                        f"{LOG_TAG} not_found track={tp.track_id} "
+                        f"— retry {tp.classify_retries}/{_CLASSIFY_MAX_RETRIES} met verse foto"
+                    )
+                    self._retryWithFreshCapture(perception_service, tp, now)
+                    self.noteProgress()
+                else:
+                    tp.result_applied = True
+                    self.noteProgress()
+            elif error is not None:
+                if tp.classify_retries < _CLASSIFY_MAX_RETRIES:
+                    tp.classify_retries += 1
+                    self.logger.warning(
+                        f"{LOG_TAG} classify failed (error={error}) track={tp.track_id} "
+                        f"— retry {tp.classify_retries}/{_CLASSIFY_MAX_RETRIES} met verse foto"
+                    )
+                    self._retryWithFreshCapture(perception_service, tp, now)
+                    self.noteProgress()
+                else:
+                    self.logger.warning(
+                        f"{LOG_TAG} classify failed after {tp.classify_retries} "
+                        f"retries track={tp.track_id} — giving up (unknown)"
+                    )
+                    tp.worker.updateKnownObjectWithResult(result, error)
+                    tp.result_applied = True
+                    self.noteProgress()
             elif (now - ctx.classify_started_at) > ctx.config.classify_timeout_s:
                 self.logger.error(f"{LOG_TAG} classify timeout track={tp.track_id} -> unknown")
                 tp.worker.updateKnownObjectWithResult(None, "timeout")
                 tp.result_applied = True
                 self.noteProgress()
 
-    def _aimChuteForHead(self, now: float) -> None:
+    def _aimChuteForHead(self, perception_service, now: float) -> None:
         # Hand the head to distribution so the chute aims while the next piece is
         # captured (the throughput overlap). Distribution has a single slot, so
         # only ever place the head; the next piece is placed after this one ejects
@@ -459,12 +659,18 @@ class TwoPieceClassificationChannel(Rev01BaseState):
         if tp is None or tp.placed:
             return
         if not tp.result_applied:
-            # A forward piece that was never even captured (stray / churn leftover /
-            # a multi-drop sibling that skipped the drop zone) would otherwise sit
-            # as an un-shippable head forever. After a grace period, send it to misc
-            # so it can be ejected and the queue drains.
             if tp.worker.ctx.classify_started_at == 0.0 and (now - tp.created_at) > _STRAY_MISC_S:
                 self._ensureKnownObject(tp)
+                if tp.classify_retries < _CLASSIFY_MAX_RETRIES:
+                    tp.classify_retries += 1
+                    self.logger.warning(
+                        f"{LOG_TAG} stray head track={tp.track_id} never classified "
+                        f"— attempting real classification (try {tp.classify_retries}/"
+                        f"{_CLASSIFY_MAX_RETRIES}) before giving up"
+                    )
+                    self._retryWithFreshCapture(perception_service, tp, now)
+                    self.noteProgress()
+                    return
                 obj0 = tp.known_object
                 if obj0 is not None:
                     obj0.classification_status = ClassificationStatus.unknown
@@ -472,7 +678,8 @@ class TwoPieceClassificationChannel(Rev01BaseState):
                     tp.worker.emitKnownObject()
                 tp.result_applied = True
                 self.logger.warning(
-                    f"{LOG_TAG} stray head track={tp.track_id} never classified -> misc"
+                    f"{LOG_TAG} stray head track={tp.track_id} still not classified "
+                    f"after {tp.classify_retries} attempt(s) -> misc"
                 )
             else:
                 return
@@ -480,6 +687,20 @@ class TwoPieceClassificationChannel(Rev01BaseState):
         obj = tp.known_object
         if obj is None:
             return
+        if tp.is_merged_multi and obj.part_id is not None:
+            # LAATSTE VANGNET: merge-vlag kwam pas binnen NADAT dit stukje al
+            # een echte classificatie + result_applied=True had (bv. tijdens
+            # lang wachten in precisie, terwijl een nieuw stukje ernaast
+            # landde) — de _applyResults-override slaat dit stukje dan al
+            # over (result_applied is al True). Dit is de allerlaatste plek
+            # vóór het definitief vastleggen van het bakje, dus hier alsnog
+            # forceren naar unknown.
+            self.logger.warning(
+                f"{LOG_TAG} track={tp.track_id} is merged (heel laat ontdekt, "
+                f"vlak voor bakje-toewijzing) — alsnog overschreven naar default"
+            )
+            obj.classification_status = ClassificationStatus.unknown
+            obj.part_id = None
         if obj.part_id is None and obj.classification_status in (
             ClassificationStatus.pending,
             ClassificationStatus.classifying,
@@ -506,33 +727,71 @@ class TwoPieceClassificationChannel(Rev01BaseState):
     # ----------------------------------------------------------------- movement
 
     def _maybeStartRotation(self) -> None:
-        # The ONLY two rotation triggers, both requiring a captured drop piece to
-        # bring into the channel:
-        #   1. no head on the channel       -> stage the drop piece (no eject)
-        #   2. head ready to ship           -> eject it AND stage the drop piece
-        # If a head exists but is not ready yet, we wait (don't rotate a not-ready
-        # piece toward the fall-off).
-        drop = self._dropPiece()
-        if drop is None or not drop.capture_done:
+        # PRIORITY: drain the forward zone (precise + exit-approach + the gap)
+        # COMPLETELY, one piece at a time, before ever staging a new drop piece
+        # forward. Eject and stage used to run back-to-back as one continuous
+        # rotation whenever a drop piece was ready — which meant a piece
+        # already sitting in precise could get dragged along by the SAME
+        # motor move that was converging a totally different (older) head onto
+        # the fall-off. Decoupling them so staging only ever fires once the
+        # forward zone reads fully empty (_headPiece() is None) removes that
+        # overlap entirely: each eject is its own rotation, and a new piece
+        # only enters precise once nothing is left ahead of it to drag along.
+        # HARDE VOORWAARDE, VOOR ALLES: als er een stukje in drop ligt dat nog
+        # niet klaar is met zijn eigen foto-burst, mag er NIKS bewegen — ook
+        # geen eject. _captureDropPieces() draait namelijk ALLEEN tijdens
+        # WAITING (stopped); zodra het platform beweegt (eject OF stage) wordt
+        # elk nog-ongefotografeerd stukje in drop gewoon fysiek meegesleurd
+        # (het is hetzelfde platform) zonder ooit een foto te krijgen —
+        # bevestigd gedrag: 'soms komt er een steentje in precisie zonder
+        # foto'. Wachten hier kost niks: _captureDropPieces() krijgt gewoon
+        # een volgende tick opnieuw de kans om de burst af te maken.
+        uncaptured_in_drop = any(
+            tp.zone == _ZONE_DROP and not tp.capture_done and not tp.double_feed
+            for tp in self._pieces.values()
+        )
+        if uncaptured_in_drop:
             return
+
         head = self._headPiece()
-        if head is None:
-            self._stage_target = drop
-            self._eject_target = None
-            self._enterPhase(_Phase.STAGING)
-            self.logger.info(f"{LOG_TAG} ROTATE: stage track={drop.track_id} (no head)")
-        elif self._headReady(head):
-            self._stage_target = drop
-            self._eject_target = head
-            self._enterPhase(_Phase.EJECTING)
-            self.logger.info(
-                f"{LOG_TAG} ROTATE: eject track={head.track_id} + stage track={drop.track_id}"
-            )
+        if head is not None:
+            if self._headReady(head):
+                self._eject_target = head
+                self._stage_target = None
+                self._enterPhase(_Phase.EJECTING)
+                self.logger.info(
+                    f"{LOG_TAG} ROTATE: eject track={head.track_id} (draining forward zone)"
+                )
+            # Not ready yet — wait. Capture/classify of the drop piece keeps
+            # running in the meantime (WAITING runs _captureDropPieces every
+            # tick regardless of how many forward pieces are left to drain);
+            # it just won't STAGE until this returns to a fully empty read.
+            return
+        # Forward zone is empty -> safe to bring the next drop-zone piece(s) in.
+        # Wait for EVERY piece currently in drop to finish its own photo burst
+        # before staging anything — otherwise a piece still mid-burst gets
+        # dragged out of the drop zone by a move sized for a DIFFERENT (already
+        # finished) drop piece, ending its burst early / with too few crops.
+        drop_all = [tp for tp in self._pieces.values() if tp.zone == _ZONE_DROP]
+        if not drop_all:
+            return
+        if not all(tp.capture_done for tp in drop_all):
+            return
+        drop = self._dropPiece()
+        if drop is None:
+            return
+        self._stage_target = drop
+        self._eject_target = None
+        self._enterPhase(_Phase.STAGING)
+        self.logger.info(
+            f"{LOG_TAG} ROTATE: stage track={drop.track_id} "
+            f"(forward zone empty, all {len(drop_all)} drop piece(s) captured)"
+        )
 
     def _ejecting(self, state, stopped: bool, now: float) -> None:
         target = self._eject_target
         if target is None:
-            self._enterPhase(_Phase.STAGING)
+            self._enterPhase(_Phase.WAITING)
             return
         gone_for = now - target.last_seen
         timed_out = (now - self._phase_started_at) > _EJECT_TIMEOUT_S
@@ -547,7 +806,10 @@ class TwoPieceClassificationChannel(Rev01BaseState):
             else:
                 self.logger.info(f"{LOG_TAG} ejected track={target.track_id} (id gone)")
             self._eject_target = None
-            self._enterPhase(_Phase.STAGING)
+            # Back to WAITING, not straight to STAGING: _maybeStartRotation
+            # re-checks the forward zone from scratch, so a second (or third)
+            # forward piece gets its OWN eject cycle before anything is staged.
+            self._enterPhase(_Phase.WAITING)
             return
         if gone_for > 0.0:
             return  # id missing (likely just dropped) — stop pushing, let it confirm
@@ -555,9 +817,11 @@ class TwoPieceClassificationChannel(Rev01BaseState):
             gap = state.exit_com_forward_to_center_deg
             if gap is not None and gap > self.ctx.config.discharge_center_tolerance_deg:
                 move = min(self.ctx.config.discharge_max_move_output_deg, gap)
-                self.startOutputMove(
-                    C4_TRAVEL_SIGN * move, self.ctx.config.discharge_speed_usteps_per_s
-                )
+                move = min(move, self._maxSafeMove(exclude=target))
+                speed = self.ctx.config.discharge_speed_usteps_per_s
+                if self._isMultiPieceDrain():
+                    speed = int(speed * _MULTI_PIECE_SPEED_FACTOR)
+                self.startOutputMove(C4_TRAVEL_SIGN * move, speed)
 
     def _staging(self, state, stopped: bool, now: float) -> None:
         # Advance the platter until the DROP ZONE IS CLEAR — i.e. the new piece and
@@ -597,9 +861,11 @@ class TwoPieceClassificationChannel(Rev01BaseState):
                 gap += 360.0
             if gap > tol:
                 move = min(self.ctx.config.discharge_max_move_output_deg, gap)
-        self.startOutputMove(
-            C4_TRAVEL_SIGN * move, self.ctx.config.precise_converge_speed_usteps_per_s
-        )
+        move = min(move, self._maxSafeMove(exclude=self._stage_target))
+        speed = self.ctx.config.precise_converge_speed_usteps_per_s
+        if self._isMultiPieceDrain():
+            speed = int(speed * _MULTI_PIECE_SPEED_FACTOR)
+        self.startOutputMove(C4_TRAVEL_SIGN * move, speed)
 
     def _enterPhase(self, phase: _Phase) -> None:
         # Deliberately NOT a watchdog progress credit: the eject/stage timeouts

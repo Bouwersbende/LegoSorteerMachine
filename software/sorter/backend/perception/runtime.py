@@ -49,6 +49,90 @@ class InferenceRuntime(Protocol):
         ...
 
 
+class OnnxYoloRuntime:
+    """Zelfde interface als RknnYoloRuntime, maar via OnnxYoloProcessor —
+    voor hardware zonder RK3588 NPU (zoals een gewone Debian-PC).
+    RknnYoloRuntime stond hardgecodeerd als PRODUCTIE-standaard, ongeacht
+    of het model zelf 'onnx' als runtime declareerde — dat werkt alleen
+    op basically's eigen NPU-hardware. Dit is de CPU-tegenhanger."""
+
+    __slots__ = (
+        "_processor", "_core_mask_name", "_model_path", "_imgsz",
+        "_conf_threshold", "_iou_threshold",
+    )
+
+    def __init__(
+        self,
+        *,
+        model_path,
+        imgsz: int,
+        core_mask_name: str,
+        conf_threshold: float = 0.25,
+        iou_threshold: float = 0.45,
+    ) -> None:
+        from vision.ml.onnx import OnnxYoloProcessor
+
+        self._core_mask_name = core_mask_name
+        self._model_path = model_path
+        self._imgsz = int(imgsz)
+        self._conf_threshold = float(conf_threshold)
+        self._iou_threshold = float(iou_threshold)
+        self._processor = OnnxYoloProcessor(
+            model_path,
+            imgsz=imgsz,
+            conf_threshold=conf_threshold,
+            iou_threshold=iou_threshold,
+        )
+
+    @property
+    def core_mask_name(self) -> str:
+        return self._core_mask_name
+
+    @property
+    def model_path(self):
+        return self._model_path
+
+    @property
+    def imgsz(self) -> int:
+        return self._imgsz
+
+    @property
+    def conf_threshold(self) -> float:
+        return self._conf_threshold
+
+    @property
+    def iou_threshold(self) -> float:
+        return self._iou_threshold
+
+    def infer(
+        self, bgr: np.ndarray, *, conf_threshold: Optional[float] = None
+    ) -> Sequence[Bbox]:
+        if conf_threshold is None:
+            detections = self._processor.infer(bgr)
+        else:
+            detections = self._processor.infer(bgr, conf_threshold=conf_threshold)
+        out: list[Bbox] = []
+        for d in detections:
+            b = d.bbox
+            out.append((int(b[0]), int(b[1]), int(b[2]), int(b[3])))
+        return out
+
+    def inferWithScores(
+        self, bgr: np.ndarray, *, conf_threshold: Optional[float] = None
+    ) -> Sequence[ScoredBbox]:
+        if conf_threshold is None:
+            detections = self._processor.infer(bgr)
+        else:
+            detections = self._processor.infer(bgr, conf_threshold=conf_threshold)
+        out: list[ScoredBbox] = []
+        for d in detections:
+            b = d.bbox
+            out.append(
+                ((int(b[0]), int(b[1]), int(b[2]), int(b[3])), float(d.score))
+            )
+        return out
+
+
 class RknnYoloRuntime:
     """Thin adapter over ``vision.ml.rknn.RknnYoloProcessor``.
 

@@ -416,6 +416,163 @@ def get_sorting_profile_status() -> dict[str, Any]:
     return _current_local_profile_status()
 
 
+def _missing_pieces_from_progress(progress: dict[str, Any]) -> list[dict[str, Any]]:
+    by_part: dict[str, dict[str, Any]] = {}
+    sets = progress.get("sets")
+    for set_info in sets if isinstance(sets, list) else []:
+        if not isinstance(set_info, dict):
+            continue
+        category_id = str(set_info.get("id") or "")
+        if not category_id:
+            continue
+        label = str(set_info.get("name") or set_info.get("set_num") or category_id)
+        parts = set_info.get("parts")
+        for part in parts if isinstance(parts, list) else []:
+            if not isinstance(part, dict):
+                continue
+            part_num = str(part.get("part_num") or "")
+            color_id = str(part.get("color_id") or "")
+            if not part_num or not color_id:
+                continue
+            expected = max(0, int(part.get("quantity_needed") or 0))
+            sorted_count = min(expected, max(0, int(part.get("quantity_found") or 0)))
+            missing = expected - sorted_count
+            if missing == 0:
+                continue
+            part_key = f"{color_id}-{part_num}"
+            row = by_part.setdefault(
+                part_key,
+                {
+                    "part_key": part_key,
+                    "expected_total": 0,
+                    "sorted_so_far": 0,
+                    "missing": 0,
+                    "per_category": [],
+                },
+            )
+            row["expected_total"] += expected
+            row["sorted_so_far"] += sorted_count
+            row["missing"] += missing
+            row["per_category"].append(
+                {
+                    "category_id": category_id,
+                    "label": label,
+                    "max_count": expected,
+                    "sorted_in_bin": sorted_count,
+                }
+            )
+    return sorted(
+        by_part.values(),
+        key=lambda row: (-int(row["missing"]), str(row["part_key"])),
+    )
+
+
+def _get_or_restore_set_progress_tracker() -> Any | None:
+    gc = shared_state.gc_ref
+    if gc is None:
+        return None
+    tracker = getattr(gc, "set_progress_tracker", None)
+    if tracker is not None:
+        return tracker
+
+    profile_path = getattr(gc, "sorting_profile_path", None)
+    if not profile_path:
+        return None
+    try:
+        with open(profile_path, "r", encoding="utf-8") as profile_file:
+            profile = json.load(profile_file)
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return None
+    if not isinstance(profile, dict):
+        return None
+    set_inventories = profile.get("set_inventories")
+    if not isinstance(set_inventories, dict) or not set_inventories:
+        return None
+
+    from set_progress import SetProgressTracker
+
+    tracker = SetProgressTracker(
+        set_inventories,
+        str(profile.get("artifact_hash") or ""),
+    )
+    gc.set_progress_tracker = tracker
+    return tracker
+
+
+@router.get("/api/sorting-profiles/missing-pieces")
+def get_missing_pieces() -> dict[str, Any]:
+    """GEPATCHT: teruggezet naar onze eigen, op bin_item_aggregates gebaseerde
+    implementatie i.p.v. de SetProgressTracker/set_inventories-aanpak — die
+    laatste hield een LOSSE, handmatig bijgewerkte teller bij (via
+    tracker.record() in sending.py) die niet vanzelf terugvalt naar 0 zodra
+    een bakje geleegd wordt, in tegenstelling tot bin_item_aggregates (de
+    ECHTE, actuele bakjes-inhoud) die we hier gebruiken."""
+    from local_state import get_bin_item_aggregates_by_category
+
+    gc = shared_state.gc_ref
+    path = getattr(gc, "sorting_profile_path", None) if gc is not None else None
+    if not path or not os.path.exists(path):
+        return {"ok": False, "missing_pieces": [], "total_missing_types": 0}
+    with open(path) as handle:
+        artifact = json.load(handle)
+
+    part_to_category = artifact.get("part_to_category", {}) or {}
+    categories_meta = artifact.get("categories", {}) or {}
+
+    expected: dict[str, dict[str, int]] = {}
+    for part_key, value in part_to_category.items():
+        if not isinstance(value, list):
+            continue
+        per_cat: dict[str, int] = {}
+        for entry in value:
+            if not isinstance(entry, dict):
+                continue
+            cat_id = entry.get("category_id")
+            max_count = entry.get("max_count")
+            if cat_id and isinstance(max_count, int):
+                per_cat[cat_id] = max_count
+        if per_cat:
+            expected[part_key] = per_cat
+
+    aggregates = get_bin_item_aggregates_by_category()
+    actual_per_cat: dict[tuple[str, str], int] = {}
+    for part_id, color_id, cat_id, count in aggregates:
+        if not part_id or not cat_id:
+            continue
+        color_key = str(color_id) if color_id is not None else "any_color"
+        part_key = f"{color_key}-{part_id}"
+        actual_per_cat[(part_key, cat_id)] = actual_per_cat.get((part_key, cat_id), 0) + count
+
+    results = []
+    for part_key, per_cat in expected.items():
+        totaal_verwacht = sum(per_cat.values())
+        aantal_gesorteerd_totaal = sum(
+            actual_per_cat.get((part_key, cat_id), 0) for cat_id in per_cat
+        )
+        ontbrekend = max(0, totaal_verwacht - aantal_gesorteerd_totaal)
+        results.append({
+            "part_key": part_key,
+            "expected_total": totaal_verwacht,
+            "sorted_so_far": aantal_gesorteerd_totaal,
+            "missing": ontbrekend,
+            "per_category": [
+                {
+                    "category_id": cat_id,
+                    "label": categories_meta.get(cat_id, {}).get("label", cat_id),
+                    "max_count": count,
+                    "sorted_in_bin": actual_per_cat.get((part_key, cat_id), 0),
+                }
+                for cat_id, count in per_cat.items()
+            ],
+        })
+
+    return {
+        "ok": True,
+        "missing_pieces": results,
+        "total_missing_types": len(results),
+    }
+
+
 @router.get("/api/sorting-profiles/library")
 def get_sorting_profile_library() -> dict[str, Any]:
     # Bundled view (local + every target's Hive fetch, sequentially). Kept for

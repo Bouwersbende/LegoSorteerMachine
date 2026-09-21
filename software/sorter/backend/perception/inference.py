@@ -84,8 +84,23 @@ _BBOX_SIZE_LOG_THROTTLE_S = 5.0
 # boxes that overlap or sit within this many pixels of each other into one piece
 # BEFORE tracking + zone attribution. C4 ONLY: the C2/C3 feeder logic counts raw
 # boxes per zone and would break if merged. Override via env for tuning.
+def _iouForMergeCheck(a: tuple, b: tuple) -> float:
+    ax1, ay1, ax2, ay2 = a
+    bx1, by1, bx2, by2 = b
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    iw, ih = max(0, ix2 - ix1), max(0, iy2 - iy1)
+    intersection = iw * ih
+    if intersection <= 0:
+        return 0.0
+    area_a = max(0, ax2 - ax1) * max(0, ay2 - ay1)
+    area_b = max(0, bx2 - bx1) * max(0, by2 - by1)
+    union = area_a + area_b - intersection
+    return intersection / union if union > 0 else 0.0
+
+
 _CLASSIFICATION_CHANNEL_ID = 4
-_C4_BBOX_MERGE_GAP_PX = float(os.environ.get("SORTER_C4_BBOX_MERGE_GAP_PX", "14"))
+_C4_BBOX_MERGE_GAP_PX = float(os.environ.get("SORTER_C4_BBOX_MERGE_GAP_PX_fout", "30"))
 
 
 def _now_ms() -> float:
@@ -623,12 +638,14 @@ class InferenceWorker:
                 # source), drawn distinctly. C2/C3 are left untouched.
                 pre_merge_bboxes = list(bboxes)
                 merged_multi: list = []
+                merged_multi_set: set = set()
                 if self._channel_def.channel_id == _CLASSIFICATION_CHANNEL_ID:
                     clusters = mergeNearbyBboxes(bboxes, _C4_BBOX_MERGE_GAP_PX)
                     bboxes = [merged for merged, _members in clusters]
                     merged_multi = [
                         merged for merged, members in clusters if len(members) > 1
                     ]
+                merged_multi_set = set(merged_multi)
 
                 # Assign each final on-channel piece a stable ``sv_bt_track_id``.
                 # Called every cycle — including empty ones — so the tracker ages
@@ -665,6 +682,9 @@ class InferenceWorker:
                         zone_code=zone_code,
                         bbox=bbox,
                         sv_bt_track_id=track_id_by_bbox.get(bbox),
+                        is_merged_multi=any(
+                            _iouForMergeCheck(bbox, m) > 0.5 for m in merged_multi_set
+                        ),
                     )
                     for gap, sec, zone_code, bbox in orderedPieceObservations(
                         bboxes, self._channel_def

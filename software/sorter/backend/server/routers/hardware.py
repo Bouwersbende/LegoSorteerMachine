@@ -1958,13 +1958,21 @@ def save_chute_hardware_config(
     if num_sections < 1:
         num_sections = DEFAULT_CHUTE_NUM_SECTIONS
     section_pitch_deg = 360.0 / num_sections
+    section_width_deg = section_pitch_deg - pillar_width_deg
     config["chute"] = {
         **chute_config,
         "first_bin_center": first_bin_center,
         "pillar_width_deg": pillar_width_deg,
         "num_sections": num_sections,
-        "section_width_deg": round(section_pitch_deg - pillar_width_deg, 4),
-        "first_section_offset_deg": first_bin_center,
+        "section_width_deg": round(section_width_deg, 4),
+        # first_section_offset_deg is the section-0 START edge, half a bin
+        # slot before the CENTER the operator enters here — see
+        # _first_section_offset_from_center. Persisting first_bin_center
+        # directly (as before) left every home backoff half a slot short of
+        # the calibrated bin.
+        "first_section_offset_deg": round(
+            _first_section_offset_from_center(first_bin_center, section_width_deg), 4
+        ),
         "endstop_active_high": endstop_active_high,
         "operating_speed_microsteps_per_second": operating_speed_microsteps_per_second,
     }
@@ -2079,6 +2087,32 @@ def _virtual_bin_angle(
     return first_section_offset_deg + section_index * (360.0 / n) + (bin_index + 0.5) * slot
 
 
+def _bins_in_first_section() -> int:
+    # Mirror of Chute._binsInFirstSection: the bin count of the first section
+    # that actually has bins. Needed to convert between a bin's CENTER angle
+    # (the legacy "first_bin_center" field the setup wizard saves) and the
+    # section's START-edge offset (first_section_offset_deg) that
+    # angleForVirtualBin/_virtual_bin_angle actually anchors on — they differ
+    # by half a bin slot. Keep in lockstep with chute.py.
+    layout = getBinLayout()
+    for layer in layout.layers:
+        if layer.sections:
+            return max(1, len(layer.sections[0]))
+    return 1
+
+
+def _first_section_offset_from_center(first_bin_center: float, section_width_deg: float) -> float:
+    # Inverse of the (bin_index + 0.5) term in _virtual_bin_angle for bin 0 of
+    # section 0: center = offset + 0.5*slot, so offset = center - 0.5*slot.
+    half_slot_deg = section_width_deg / (2 * _bins_in_first_section())
+    return first_bin_center - half_slot_deg
+
+
+def _first_bin_center_from_offset(first_section_offset_deg: float, section_width_deg: float) -> float:
+    half_slot_deg = section_width_deg / (2 * _bins_in_first_section())
+    return first_section_offset_deg + half_slot_deg
+
+
 def _chute_reachability(
     num_sections: int, section_width_deg: float, first_section_offset_deg: float
 ) -> Dict[str, Any]:
@@ -2168,7 +2202,9 @@ def _persist_and_apply_chute_aiming(
         "first_section_offset_deg": round(first_section_offset_deg, 4),
         # Keep legacy keys in sync for the old page / older readers.
         "pillar_width_deg": round(section_pitch_deg - section_width_deg, 4),
-        "first_bin_center": round(first_section_offset_deg, 4),
+        "first_bin_center": round(
+            _first_bin_center_from_offset(first_section_offset_deg, section_width_deg), 4
+        ),
     }
     if endstop_active_high is not None:
         new_chute["endstop_active_high"] = bool(endstop_active_high)
@@ -2862,10 +2898,22 @@ def set_not_in_inventory_mode(
 def _resolve_profile_category(ptc: dict, default_cat: str, part_id: str, color_id: str | None) -> str:
     color = color_id if color_id else "any_color"
     key = f"{color}-{part_id}"
-    if key in ptc:
-        return str(ptc[key])
     any_key = f"any_color-{part_id}"
-    return str(ptc.get(any_key, default_cat))
+    for lookup_key in (key, any_key):
+        value = ptc.get(lookup_key)
+        if isinstance(value, list):
+            # Tiered quota entry ({"category_id", "max_count"} per tier, see
+            # sorting_profile.JsonSortingProfile). This ranking is only used to
+            # decide which category gets the biggest bin, so approximate with
+            # the first tier's category — the large majority of a quota'd
+            # part's pieces land there before any overflow tier kicks in.
+            for tier in value:
+                if isinstance(tier, dict) and isinstance(tier.get("category_id"), str):
+                    return tier["category_id"]
+            continue
+        if value is not None:
+            return str(value)
+    return default_cat
 
 
 def auto_assign_bins(*, overlap: bool, window_days: float = 7.0) -> dict[str, Any]:
@@ -3098,12 +3146,8 @@ def assign_bin_categories(
         category_id = category_id.strip()
         if not category_id or category_id in cleaned:
             continue
-        # MISC is the virtual discard passthrough, never a physical bin.
-        if category_id == MISC_CATEGORY:
-            raise HTTPException(
-                status_code=400,
-                detail="Misc is the discard passthrough and cannot be assigned to a bin.",
-            )
+        # GEPATCHT (test-doeleinden): MISC mag nu WEL aan een bakje worden
+        # toegewezen, i.p.v. altijd door alle lagen heen te vallen.
         cleaned.append(category_id)
 
     # A category lives in exactly one bin. Drop these category_ids from every

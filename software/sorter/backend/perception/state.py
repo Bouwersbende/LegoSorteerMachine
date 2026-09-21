@@ -45,6 +45,13 @@ class PieceObservation:
     # the box is not yet a confirmed track. Not used by control logic (see class
     # docstring) — diagnostics / overlay / future identity-aware consumers only.
     sv_bt_track_id: int | None = None
+    # True als deze box het resultaat is van het samenvoegen van 2+ losse
+    # detecties (zie mergeNearbyBboxes/_C4_BBOX_MERGE_GAP_PX) — een sterke
+    # aanwijzing dat dit fysiek meerdere, dicht-op-elkaar-liggende stukjes
+    # zijn i.p.v. 1 stukje. Gebruikt om zulke gevallen apart te behandelen
+    # (classificatie overslaan, direct naar overig/default routeren) i.p.v.
+    # ze te laten meelopen als een normaal, enkelvoudig stukje.
+    is_merged_multi: bool = False
 
 
 @dataclass(frozen=True)

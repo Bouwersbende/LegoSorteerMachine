@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from toml_config import loadTomlFile
 
@@ -942,6 +942,42 @@ def set_not_in_inventory_bins(flags: list[list[list[bool]]]) -> None:
     _write_state(_STATE_KEY_NOT_IN_INVENTORY_BINS, flags)
 
 
+def get_bin_item_aggregates_by_category() -> list[tuple[str | None, str | None, str | None, int]]:
+    """Leest de ECHTE, huidige inhoud van alle bakjes (part_id, color_id,
+    category_id, count) uit bin_item_aggregates — dezelfde bron als de
+    normale Bins-pagina gebruikt. In tegenstelling tot piece_events (dat
+    telt vanaf een tijdstip) reflecteert dit gewoon wat er NU fysiek in de
+    bakjes zit voor de actieve sorteersessie, ongeacht wanneer een profiel
+    geactiveerd werd — bakjes worden niet leeggemaakt bij profiel-wissel."""
+    initialize_local_state()
+    with _connection() as conn:
+        active_session_id = _get_meta(conn, _META_KEY_ACTIVE_SORTING_SESSION_ID)
+        if not active_session_id:
+            return []
+        rows = conn.execute(
+            "SELECT part_id, color_id, category_id, count FROM bin_item_aggregates "
+            "WHERE session_id = ? AND part_id IS NOT NULL AND part_id != ''",
+            (active_session_id,),
+        ).fetchall()
+    return [(row[0], row[1], row[2], int(row[3] or 0)) for row in rows]
+
+
+def get_distributed_part_keys_with_category_since(
+    since_ts: float,
+) -> list[tuple[str | None, str | None, str | None]]:
+    """Zelfde als get_distributed_part_keys_since, maar met category_id erbij
+    — nodig om per-categorie (per bakje) te tellen hoeveel er al gesorteerd
+    zijn, i.p.v. alleen het totaal over alle categorieen heen."""
+    initialize_local_state()
+    with _connection() as conn:
+        rows = conn.execute(
+            "SELECT part_id, color_id, category_id FROM piece_events "
+            "WHERE distributed_at >= ? AND part_id IS NOT NULL AND part_id != ''",
+            (float(since_ts),),
+        ).fetchall()
+    return [(row[0], row[1], row[2]) for row in rows]
+
+
 def get_distributed_part_keys_since(since_ts: float) -> list[tuple[str | None, str | None]]:
     initialize_local_state()
     with _connection() as conn:
@@ -1838,6 +1874,41 @@ def get_current_bin_piece_counts() -> dict[tuple[int, int, int], int]:
             (int(row["layer_index"]), int(row["section_index"]), int(row["bin_index"])): int(row["piece_count"] or 0)
             for row in rows
         }
+
+
+def get_current_part_piece_count(part_id: str, color_id: Optional[str]) -> int:
+    """Count pieces of `part_id` CURRENTLY in the bins (active sorting
+    session) — used by per-part quota routing (see JsonSortingProfile.part_quotas).
+
+    GEPATCHT: leest nu bin_item_aggregates (de ECHTE, actuele bakjes-inhoud,
+    die correct terugvalt naar 0 zodra een bakje geleegd wordt) i.p.v.
+    piece_events (een append-only, eeuwig-groeiend logboek dat NIET
+    terugvalt na het legen van een bakje — dat veroorzaakte een bug waarbij
+    quota's als 'al vol' werden beschouwd op basis van allang-verwijderde,
+    historische stukjes, ook al waren de bakjes fysiek weer leeg).
+
+    `color_id` None matches the part across every color (for a profile quota
+    declared under the "any_color" fallback key, meant to pool all colors of
+    that part together); a specific color_id matches only that exact color.
+    """
+    initialize_local_state()
+    with _connection() as conn:
+        active_session_id = _get_meta(conn, _META_KEY_ACTIVE_SORTING_SESSION_ID)
+        if not active_session_id:
+            return 0
+        if color_id is None:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(count), 0) FROM bin_item_aggregates "
+                "WHERE session_id = ? AND part_id = ?",
+                (active_session_id, part_id),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(count), 0) FROM bin_item_aggregates "
+                "WHERE session_id = ? AND part_id = ? AND color_id = ?",
+                (active_session_id, part_id, color_id),
+            ).fetchone()
+        return int(row[0] or 0)
 
 
 def get_current_bin_contents_snapshot() -> dict[str, Any]:

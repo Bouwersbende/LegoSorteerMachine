@@ -269,7 +269,7 @@ class MCUBus:
         raise last_exc if last_exc is not None else MCUBusError("send_command exhausted retries with no error")
 
     @classmethod
-    def enumerate_buses(cls, vid=0x2E8A, pid=0x000A) -> list[str]:
+    def enumerate_buses(cls, vid=0x2E8A, pid=0x0009) -> list[str]:
         """Enumerate available serial ports that could be used for the MCU bus. Filtered by VID and PID
 
         Args:

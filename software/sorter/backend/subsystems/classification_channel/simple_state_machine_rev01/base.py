@@ -176,6 +176,76 @@ class Rev01BaseState(BaseState):
         self.logger.info(f"{LOG_TAG} abandoning in-flight piece {obj.uuid[:8]} ({reason})")
         self.emitKnownObject()
 
+    _color_rgb_cache: dict[str, str] = {}
+
+    def _getColorRgb(self, color_id: str) -> Optional[str]:
+        """Haalt de RGB-hex van een BrickLink color_id op, gecachet."""
+        if not Rev01BaseState._color_rgb_cache:
+            try:
+                import hive_metadata
+                colors = hive_metadata.listBrickLinkColors(self.gc)
+                for c in colors:
+                    cid = str(c.get("id"))
+                    rgb = c.get("rgb")
+                    if cid and rgb:
+                        Rev01BaseState._color_rgb_cache[cid] = rgb
+            except Exception:
+                pass
+        return Rev01BaseState._color_rgb_cache.get(str(color_id))
+
+    @staticmethod
+    def _measureDominantColorRgb(frames: list) -> Optional[tuple[int, int, int]]:
+        """Bemonstert een raster van punten verspreid over de foto's (randen
+        overgeslagen) en pakt de MEEST VOORKOMENDE kleur-groep — niet het
+        gemiddelde. Dat voorkomt dat een gat in het midden van een stukje
+        (dat de kleur van de onderliggende chute/achtergrond zou tonen) de
+        meting verstoort."""
+        if not frames:
+            return None
+        frame = frames[len(frames) // 2]
+        h, w = frame.shape[:2]
+        if h < 10 or w < 10:
+            return None
+        rand_marge = 0.15
+        raster = 10
+        stalen = []
+        for i in range(raster):
+            for j in range(raster):
+                fx = rand_marge + (1 - 2 * rand_marge) * (i / (raster - 1))
+                fy = rand_marge + (1 - 2 * rand_marge) * (j / (raster - 1))
+                x, y = int(fx * w), int(fy * h)
+                b, g, r = frame[y, x]
+                stalen.append((int(r) // 16 * 16, int(g) // 16 * 16, int(b) // 16 * 16))
+        if not stalen:
+            return None
+        from collections import Counter
+        meest_voorkomend, _ = Counter(stalen).most_common(1)[0]
+        return meest_voorkomend
+
+    def _pickClosestColorCandidate(self, colors: list[dict], frames: list) -> Optional[dict]:
+        """Kies uit Brickognize's EIGEN kandidatenlijst, gebaseerd op onze
+        EIGEN, gemeten dominante pixelkleur uit de foto — niet Brickognize's
+        eigen score-volgorde."""
+        if not colors:
+            return None
+        gemeten = self._measureDominantColorRgb(frames)
+        if gemeten is None:
+            return max(colors, key=lambda c: c.get("score", 0))
+        mr, mg, mb = gemeten
+        beste, kleinste_afstand = None, None
+        for c in colors:
+            rgb = self._getColorRgb(str(c.get("id", "")))
+            if not rgb:
+                continue
+            rgb = rgb.lstrip("#")
+            if len(rgb) != 6:
+                continue
+            cr, cg, cb = (int(rgb[i:i + 2], 16) for i in (0, 2, 4))
+            afstand = (mr - cr) ** 2 + (mg - cg) ** 2 + (mb - cb) ** 2
+            if kleinste_afstand is None or afstand < kleinste_afstand:
+                beste, kleinste_afstand = c, afstand
+        return beste or max(colors, key=lambda c: c.get("score", 0))
+
     @staticmethod
     def encodeFrame(frame: np.ndarray) -> Optional[str]:
         # Quality 90: these crops are persisted to disk (piece_image_store) and
@@ -749,7 +819,7 @@ class Rev01BaseState(BaseState):
             else:
                 obj.classification_status = ClassificationStatus.not_found
             if colors:
-                best_color = max(colors, key=lambda c: c.get("score", 0))
+                best_color = self._pickClosestColorCandidate(colors, frames) or max(colors, key=lambda c: c.get("score", 0))
                 obj.color_id = str(best_color.get("id", "any_color"))
                 obj.color_name = str(best_color.get("name", "Any Color"))
                 obj.color_confidence = best_color.get("score")

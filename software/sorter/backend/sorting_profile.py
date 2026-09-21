@@ -34,6 +34,11 @@ class JsonSortingProfile(SortingProfile):
         self._gc = gc
         self._sorting_profile_path = gc.sorting_profile_path
         self.part_to_category: dict[str, str] = {}
+        # Per-part quota routing: part_to_category entries may carry an ordered
+        # list of {category_id, max_count} tiers instead of a bare category
+        # string, keyed the same way as part_to_category ("color_id-part_id" or
+        # the "any_color-part_id" fallback). See getCategoryIdForPart.
+        self.part_quotas: dict[str, list[tuple[str, int]]] = {}
         self.default_category_id = MISC_CATEGORY
         self.set_inventories: dict[str, dict[str, Any]] | None = None
         self.artifact_hash: str = ""
@@ -73,9 +78,29 @@ class JsonSortingProfile(SortingProfile):
     def _loadRuntimeSortingProfile(self, data: dict) -> None:
         self.default_category_id = str(data.get("default_category_id", MISC_CATEGORY))
         self.part_to_category = {}
+        self.part_quotas = {}
         part_to_category = data.get("part_to_category", {})
-        for part_id, category_id in part_to_category.items():
-            self.part_to_category[str(part_id)] = str(category_id)
+        for part_id, value in part_to_category.items():
+            key = str(part_id)
+            if isinstance(value, list):
+                # Tiered quota: [{"category_id": ..., "max_count": ...}, ...].
+                # The first max_count pieces of this part+color go to the first
+                # tier's category, the next max_count to the second tier, and
+                # so on — e.g. sorting the same part across two bags where it
+                # appears in different quantities. Overflow past every tier
+                # falls back to default_category_id (see getCategoryIdForPart).
+                tiers: list[tuple[str, int]] = []
+                for tier in value:
+                    if not isinstance(tier, dict):
+                        continue
+                    tier_category_id = tier.get("category_id")
+                    max_count = tier.get("max_count")
+                    if isinstance(tier_category_id, str) and isinstance(max_count, (int, float)) and max_count > 0:
+                        tiers.append((tier_category_id, int(max_count)))
+                if tiers:
+                    self.part_quotas[key] = tiers
+                continue
+            self.part_to_category[key] = str(value)
         raw_set_inventories = data.get("set_inventories")
         self.set_inventories = raw_set_inventories if isinstance(raw_set_inventories, dict) else None
         self.artifact_hash = data.get("artifact_hash", "")
@@ -90,10 +115,31 @@ class JsonSortingProfile(SortingProfile):
 
     def getCategoryIdForPart(self, part_id: str, color_id: str = "any_color") -> str:
         color_key = f"{color_id}-{part_id}"
-        if color_key in self.part_to_category:
-            return self.part_to_category[color_key]
         any_key = f"any_color-{part_id}"
-        return self.part_to_category.get(any_key, self.default_category_id)
+        # Specific color key takes precedence over the any_color fallback,
+        # whether it resolves via a plain category or a quota — checked key by
+        # key so a quota on the specific color still beats an any_color plain
+        # mapping (and vice versa).
+        for key, count_color_id in ((color_key, color_id), (any_key, None)):
+            tiers = self.part_quotas.get(key)
+            if tiers is not None:
+                from local_state import get_current_part_piece_count
+
+                already_routed = get_current_part_piece_count(part_id, count_color_id)
+                return self._resolveQuotaTier(tiers, already_routed)
+            if key in self.part_to_category:
+                return self.part_to_category[key]
+        return self.default_category_id
+
+    def _resolveQuotaTier(self, tiers: list[tuple[str, int]], already_routed_count: int) -> str:
+        remaining = already_routed_count
+        for category_id, max_count in tiers:
+            if remaining < max_count:
+                return category_id
+            remaining -= max_count
+        # Every tier's quota is spent — overflow to the general bin rather
+        # than piling extras (spares/miscounts) into an already-full bag bin.
+        return self.default_category_id
 
     def highValueCategoryId(self, price: Optional[float]) -> Optional[str]:
         cfg = self.high_value_routing

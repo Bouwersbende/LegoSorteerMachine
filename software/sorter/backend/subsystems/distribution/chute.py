@@ -119,13 +119,20 @@ class Chute:
         pillar_width_deg: float,
         endstop_active_high: bool | None = None,
     ) -> None:
-        # Legacy entry point (old /settings/chute page). Map the old params
+        # Legacy entry point (old /settings/chute page, and the current
+        # calibration-wizard "First bin center" field). Map the old params
         # onto the canonical model at the current num_sections: pillar width
-        # becomes the usable section width, and first_bin_center is treated as
-        # the section-0 start offset. Prefer setAimingCalibration for the new
-        # calibration flow.
+        # becomes the usable section width. `first_bin_center` is the CENTER
+        # of bin 0's slot, but `first_section_offset_deg` (theta0) is the
+        # START edge of section 0's arc — the two differ by half a slot width
+        # (see the `first_bin_center` property above, which is the inverse of
+        # this). Subtract that half-slot here so this setter and that getter
+        # round-trip; skipping it previously stored theta0 as if it were the
+        # bin center outright, so every home backoff landed half a slot
+        # (~8-25°, depending on bin count) clockwise of the calibrated bin.
         self.section_width_deg = self.section_pitch_deg - float(pillar_width_deg)
-        self.first_section_offset_deg = float(first_bin_center)
+        half_slot = self.section_width_deg / (2 * self._binsInFirstSection())
+        self.first_section_offset_deg = float(first_bin_center) - half_slot
         if endstop_active_high is not None:
             self.endstop_active_high = endstop_active_high
 

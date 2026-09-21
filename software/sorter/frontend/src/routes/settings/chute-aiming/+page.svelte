@@ -102,9 +102,11 @@
 			const res = await fetch(`${currentBackendBaseUrl()}/api/hardware-config/chute`);
 			if (!res.ok) throw new Error(await res.text());
 			const c = await res.json();
-			if (Number.isFinite(c?.num_sections)) numSections = c.num_sections;
-			if (Number.isFinite(c?.section_width_deg)) sectionWidthDeg = c.section_width_deg;
-			if (Number.isFinite(c?.first_section_offset_deg)) firstSectionOffsetDeg = c.first_section_offset_deg;
+			if (!editingParams) {
+				if (Number.isFinite(c?.num_sections)) numSections = c.num_sections;
+				if (Number.isFinite(c?.section_width_deg)) sectionWidthDeg = c.section_width_deg;
+				if (Number.isFinite(c?.first_section_offset_deg)) firstSectionOffsetDeg = c.first_section_offset_deg;	
+			}
 			if (Number.isFinite(c?.max_angle_deg)) maxAngleDeg = c.max_angle_deg;
 			void loadCalibrations();
 			void loadLive();

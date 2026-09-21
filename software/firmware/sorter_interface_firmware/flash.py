@@ -16,7 +16,7 @@ import serial.tools.list_ports
 
 
 PICO_VID = 0x2E8A
-PICO_PID = 0x0009
+PICO_PID = 0x000A
 CMD_INIT = 0x00
 CMD_REBOOT_BOOTLOADER = 0x02
 CMD_GET_VERSION = 0x04

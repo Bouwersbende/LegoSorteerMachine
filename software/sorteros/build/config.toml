@@ -1,0 +1,43 @@
+# SorterOS build config
+
+[base]
+# Orange Pi 5 Ubuntu Jammy server image — kernel 6.1.99
+url = "https://drive.google.com/file/d/1A-XwhSnRb_TaDfDxF6tNzfNyvHy8tn7w/view"
+# Override: drop a local file at cache/base.img to skip download entirely.
+filename = "Orangepi5_1.2.2_ubuntu_jammy_server_linux6.1.99.img"
+sha256 = ""  # fill in when known
+
+[output]
+dir = "out"
+version = "4.0.5"
+name = "sorteros-v{version}-{date}.img"
+
+[chroot]
+# Documentation only — the actual apt invocation lives in chroot_apt.sh.
+# Keep this list in sync so config-readers see the real package set.
+# Every entry is build time and image bytes; keep it short.
+packages = [
+    "network-manager",    # Wi-Fi client + AP-mode
+    "dnsmasq-base",       # DHCP/DNS binary NM spawns for the AP captive portal
+    "python3-pip",
+    "python3-tomli",      # tomllib backport for Python 3.10 (Ubuntu Jammy)
+    "libgl1",             # OpenCV runtime dep
+    "libglib2.0-0",       # OpenCV runtime dep
+    "v4l-utils",          # camera inspection / V4L2 tools
+    "git-lfs",            # pull LFS model artifacts on first boot
+    "cloud-guest-utils",  # provides growpart for stage_grow_rootfs
+    "figlet",             # MOTD ASCII art for SorterOS login screen
+    "systemd-timesyncd",  # NTP sync — required so first-boot TLS certs validate
+    "qrencode",           # captive-portal handoff QR codes (not the JS one)
+]
+
+# Installed via curl scripts / pip in chroot_apt.sh (NOT apt):
+#   - Node 22 via deb.nodesource.com (pnpm@latest requires >=22.13)
+#   - Tailscale via tailscale.com/install.sh
+#   - fastapi + uvicorn + pydantic via pip for sorteros-portal
+extra_curl_installs = ["node22", "tailscale", "portal-py-deps"]
+
+[branch]
+# Git branch to encode in /etc/sorteros/branch so the firstboot daemon
+# clones the right thing. Can be overridden with --branch on CLI.
+default = "sorteros-v3"

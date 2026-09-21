@@ -1,0 +1,289 @@
+from __future__ import annotations
+
+import os
+import shutil
+from abc import ABC, abstractmethod
+from pathlib import Path
+from typing import BinaryIO, Iterator
+
+from fastapi import HTTPException, Response
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+
+from app.config import settings
+
+
+class StorageBackend(ABC):
+    @abstractmethod
+    def write_stream(self, key: str, source: BinaryIO, content_type: str | None = None) -> None: ...
+
+    @abstractmethod
+    def delete(self, key: str) -> None: ...
+
+    @abstractmethod
+    def delete_prefix(self, prefix: str) -> None: ...
+
+    @abstractmethod
+    def exists(self, key: str) -> bool: ...
+
+    @abstractmethod
+    def read_bytes(self, key: str) -> bytes: ...
+
+    @abstractmethod
+    def iter_sizes(self) -> Iterator[tuple[str, int]]:
+        """Yield (key, size_bytes) for every stored object. Used for storage
+        accounting on the admin server-health dashboard."""
+        ...
+
+    @abstractmethod
+    def serve(
+        self,
+        key: str,
+        headers: dict[str, str] | None = None,
+        filename: str | None = None,
+        media_type: str | None = None,
+    ) -> Response: ...
+
+
+class LocalStorageBackend(StorageBackend):
+    def __init__(self, base_dir: str) -> None:
+        self.base = Path(base_dir)
+
+    def _full(self, key: str) -> Path:
+        return self.base / key
+
+    def write_stream(self, key: str, source: BinaryIO, content_type: str | None = None) -> None:
+        dest = self._full(key)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with open(dest, "wb") as out:
+            shutil.copyfileobj(source, out)
+
+    def delete(self, key: str) -> None:
+        full = (self._full(key)).resolve()
+        base = self.base.resolve()
+        if not str(full).startswith(str(base)):
+            return
+        if full.exists():
+            full.unlink()
+
+    def delete_prefix(self, prefix: str) -> None:
+        full = (self._full(prefix)).resolve()
+        base = self.base.resolve()
+        if not str(full).startswith(str(base)):
+            return
+        if full.exists():
+            shutil.rmtree(full)
+
+    def exists(self, key: str) -> bool:
+        return self._full(key).exists()
+
+    def read_bytes(self, key: str) -> bytes:
+        full = self._full(key).resolve()
+        base = self.base.resolve()
+        if not str(full).startswith(str(base)):
+            raise FileNotFoundError(key)
+        return full.read_bytes()
+
+    def iter_sizes(self) -> Iterator[tuple[str, int]]:
+        base = self.base.resolve()
+        if not base.exists():
+            return
+        for root, _dirs, files in os.walk(base):
+            for name in files:
+                full = Path(root) / name
+                try:
+                    size = full.stat().st_size
+                except OSError:
+                    continue
+                key = str(full.relative_to(base)).replace(os.sep, "/")
+                yield key, size
+
+    def serve(
+        self,
+        key: str,
+        headers: dict[str, str] | None = None,
+        filename: str | None = None,
+        media_type: str | None = None,
+    ) -> Response:
+        full = self._full(key).resolve()
+        base = self.base.resolve()
+        if not str(full).startswith(str(base)):
+            raise HTTPException(status_code=400, detail="Invalid file path")
+        if not full.exists():
+            raise HTTPException(status_code=404, detail="File not found")
+        kwargs: dict = {"headers": headers or {}}
+        if filename is not None:
+            kwargs["filename"] = filename
+        if media_type is not None:
+            kwargs["media_type"] = media_type
+        return FileResponse(full, **kwargs)
+
+
+class S3StorageBackend(StorageBackend):
+    def __init__(
+        self,
+        bucket: str,
+        endpoint_url: str | None,
+        region: str | None,
+        access_key_id: str,
+        secret_access_key: str,
+        serve_mode: str = "redirect",
+        presigned_expiry: int = 3600,
+    ) -> None:
+        import boto3
+
+        if not bucket:
+            raise RuntimeError("S3_BUCKET must be set when STORAGE_BACKEND=s3")
+        if not access_key_id or not secret_access_key:
+            raise RuntimeError("S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set when STORAGE_BACKEND=s3")
+
+        self.bucket = bucket
+        self.serve_mode = serve_mode
+        self.presigned_expiry = presigned_expiry
+        self.client = boto3.client(
+            "s3",
+            endpoint_url=endpoint_url or None,
+            region_name=region or None,
+            aws_access_key_id=access_key_id,
+            aws_secret_access_key=secret_access_key,
+        )
+
+    def write_stream(self, key: str, source: BinaryIO, content_type: str | None = None) -> None:
+        extra: dict = {}
+        if content_type:
+            extra["ContentType"] = content_type
+        self.client.upload_fileobj(source, self.bucket, key, ExtraArgs=extra or None)
+
+    def delete(self, key: str) -> None:
+        self.client.delete_object(Bucket=self.bucket, Key=key)
+
+    def delete_prefix(self, prefix: str) -> None:
+        prefix_norm = prefix.rstrip("/") + "/"
+        paginator = self.client.get_paginator("list_objects_v2")
+        batch: list[dict] = []
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=prefix_norm):
+            for obj in page.get("Contents", []):
+                batch.append({"Key": obj["Key"]})
+                if len(batch) >= 1000:
+                    self.client.delete_objects(Bucket=self.bucket, Delete={"Objects": batch})
+                    batch = []
+        if batch:
+            self.client.delete_objects(Bucket=self.bucket, Delete={"Objects": batch})
+
+    def exists(self, key: str) -> bool:
+        try:
+            self.client.head_object(Bucket=self.bucket, Key=key)
+            return True
+        except Exception:
+            return False
+
+    def read_bytes(self, key: str) -> bytes:
+        try:
+            obj = self.client.get_object(Bucket=self.bucket, Key=key)
+        except self.client.exceptions.NoSuchKey as exc:
+            raise FileNotFoundError(key) from exc
+        return obj["Body"].read()
+
+    def iter_sizes(self) -> Iterator[tuple[str, int]]:
+        paginator = self.client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=self.bucket):
+            for obj in page.get("Contents", []):
+                yield obj["Key"], int(obj.get("Size", 0))
+
+    def serve(
+        self,
+        key: str,
+        headers: dict[str, str] | None = None,
+        filename: str | None = None,
+        media_type: str | None = None,
+    ) -> Response:
+        if self.serve_mode == "redirect":
+            params: dict = {"Bucket": self.bucket, "Key": key}
+            if filename:
+                params["ResponseContentDisposition"] = f'attachment; filename="{filename}"'
+            if media_type:
+                params["ResponseContentType"] = media_type
+            url = self.client.generate_presigned_url(
+                "get_object",
+                Params=params,
+                ExpiresIn=self.presigned_expiry,
+            )
+            response = RedirectResponse(url=url, status_code=307)
+            for name, value in (headers or {}).items():
+                # Content-Length describes the eventual file body, not the
+                # redirect itself. Setting it here makes uvicorn raise
+                # "Response content shorter than Content-Length" because the
+                # 307 has an empty body. Skip it — the actual S3 GET will
+                # set its own Content-Length.
+                #
+                # Cache-Control from the caller (e.g. "immutable, max-age=1yr")
+                # describes the immutable image BYTES, not this redirect. The
+                # redirect carries a presigned URL that expires after
+                # presigned_expiry seconds, so caching it long-term makes the
+                # browser replay an expired signature — S3 answers 403 and the
+                # image silently breaks. Cap the redirect's own lifetime below
+                # the signature's, so a re-fetch remints a fresh URL in time.
+                if name.lower() in ("content-length", "cache-control"):
+                    continue
+                response.headers[name] = value
+            # Buffer under the signature expiry to absorb modest clock skew and
+            # in-flight requests started just before the cached redirect lapses.
+            redirect_ttl = max(0, self.presigned_expiry - 300)
+            response.headers["Cache-Control"] = f"private, max-age={redirect_ttl}"
+            return response
+
+        try:
+            obj = self.client.get_object(Bucket=self.bucket, Key=key)
+        except self.client.exceptions.NoSuchKey as exc:
+            raise HTTPException(status_code=404, detail="File not found") from exc
+
+        body = obj["Body"]
+
+        def iterator():
+            try:
+                while True:
+                    chunk = body.read(64 * 1024)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                body.close()
+
+        combined_headers: dict[str, str] = dict(headers or {})
+        if "Content-Length" not in combined_headers and "ContentLength" in obj:
+            combined_headers["Content-Length"] = str(obj["ContentLength"])
+        if filename:
+            combined_headers.setdefault("Content-Disposition", f'attachment; filename="{filename}"')
+        resolved_media = media_type or obj.get("ContentType") or "application/octet-stream"
+        return StreamingResponse(iterator(), media_type=resolved_media, headers=combined_headers)
+
+
+_backend_instance: StorageBackend | None = None
+
+
+def _build_backend() -> StorageBackend:
+    kind = (settings.STORAGE_BACKEND or "local").strip().lower()
+    if kind == "s3":
+        return S3StorageBackend(
+            bucket=settings.S3_BUCKET,
+            endpoint_url=settings.S3_ENDPOINT_URL or None,
+            region=settings.S3_REGION or None,
+            access_key_id=settings.S3_ACCESS_KEY_ID,
+            secret_access_key=settings.S3_SECRET_ACCESS_KEY,
+            serve_mode=(settings.S3_SERVE_MODE or "redirect").strip().lower(),
+            presigned_expiry=settings.S3_PRESIGNED_EXPIRY_SECONDS,
+        )
+    if kind == "local":
+        return LocalStorageBackend(base_dir=settings.UPLOAD_DIR)
+    raise RuntimeError(f"Unsupported STORAGE_BACKEND: {settings.STORAGE_BACKEND!r}")
+
+
+def get_backend() -> StorageBackend:
+    global _backend_instance
+    if _backend_instance is None:
+        _backend_instance = _build_backend()
+    return _backend_instance
+
+
+def reset_backend_for_tests() -> None:
+    global _backend_instance
+    _backend_instance = None

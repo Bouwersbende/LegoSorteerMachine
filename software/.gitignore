@@ -1,0 +1,135 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# C extensions
+*.so
+
+# Distribution / packaging
+.Python
+build/
+!sorteros/build/
+!sorteros/v3/build/
+# Built images and cached base images are large — don't track.
+sorteros/v3/build/out/
+sorteros/v3/build/cache/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+#lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+PIPFILE.lock
+
+# firmware builds
+firmware/sorter_interface_firmware/build*
+
+# PyInstaller
+*.manifest
+*.spec
+
+# Installer logs
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.pytest_cache/
+
+# Translations
+*.mo
+*.pot
+
+# Environments
+.env
+.venv
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Generated files
+#.api.pid
+#merge on purpose
+#ui/src/lib/api/rest.ts
+#ui/src/lib/api/events.ts
+sorter/backend/logs/
+sorter/backend/blob/
+
+# Training hub — large artifacts stay out of git
+training/datasets/
+training/runs/
+training/hailo_bundles/
+training/staging/
+training/reports_out/
+training/vendor/
+training/.venv/
+
+# Persistent data
+sorter/backend/data.json
+sorter/backend/polygons.json
+sorter/backend/bin_layout.json
+sorter/backend/every_part_bl_api_res.json
+sorter/backend/machine_params.toml
+sorter/backend/stepper_current_overrides.json
+sorter/backend/sorting_profile.json
+sorter/backend/active_sorting_profile.json
+sorter/backend/sorting_profiles/
+sorter/backend/servo_states.json
+sorter/backend/local_state.sqlite
+sorter/backend/local_state.sqlite-shm
+sorter/backend/local_state.sqlite-wal
+sorter/backend/piece_images/
+sorter/backend/.secret_seed
+
+# Android app local/build state
+android-camera-app/.gradle/
+android-camera-app/build/
+android-camera-app/app/build/
+android-camera-app/local.properties
+
+# Model weight files (too large for git)
+*.pt
+
+# Model checkpoints directory
+sorter/backend/models/checkpoints/
+sorter/backend/blob/tracked_history/
+
+# the generic parts/ rule above (Python build dir) must not ignore the SvelteKit admin/parts route
+!hive/frontend/src/routes/admin/parts/
+
+# vendored LDraw library (build input for part geometry; not source)
+hive/backend/ldraw_lib/

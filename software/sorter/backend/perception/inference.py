@@ -200,6 +200,7 @@ class InferenceWorker:
         self._was_in_exit: bool = False
         self._last_summary_log_ts: float = 0.0
         self._last_size_log_ts: float = 0.0
+        self._last_training_dump_ts: float = 0.0
         # Channel mask area + bounding extent in pixels, precomputed once (mask
         # is immutable). Used by the oversize-bbox filters and the size readout.
         self._mask_area_px: float = float(int(np.count_nonzero(channel_def.mask)))
@@ -491,6 +492,56 @@ class InferenceWorker:
         except Exception:
             pass
 
+    _TRAINING_DUMP_CHANNELS = {2, 3}
+    _TRAINING_DUMP_THROTTLE_S = 3.0
+    _TRAINING_DUMP_ROOT = os.environ.get("DETECTION_TRAINING_DUMP_ROOT", "")
+    _TRAINING_DUMP_ENABLED = bool(os.environ.get("DUMP_DETECTION_TRAINING_DATA", "").strip())
+
+    def _maybeDumpTrainingFrame(self, frame_bgr, bboxes: list, now_s: float) -> None:
+        """GEPATCHT: sla, alleen voor C2/C3 en getemporiseerd, het VOLLEDIGE,
+        ongesneden camerabeeld + alle gedetecteerde bounding boxes op (YOLO-
+        formaat labelbestand) — bedoeld als trainingsdata voor een apart,
+        nieuw Hailo-detectiemodel. Staat standaard UIT; activeer met de
+        omgevingsvariabele DUMP_DETECTION_TRAINING_DATA=1."""
+        if not self._TRAINING_DUMP_ENABLED:
+            return
+        if self._channel_def.channel_id not in self._TRAINING_DUMP_CHANNELS:
+            return
+        if now_s - self._last_training_dump_ts < self._TRAINING_DUMP_THROTTLE_S:
+            return
+        self._last_training_dump_ts = now_s
+        try:
+            import cv2
+
+            root = self._TRAINING_DUMP_ROOT or "/home/bouwersbende/detection_training_dump"
+            ch_dir = os.path.join(root, f"ch{self._channel_def.channel_id}")
+            os.makedirs(ch_dir, exist_ok=True)
+
+            bestandsnaam_basis = f"{int(now_s * 1000)}"
+            h, w = frame_bgr.shape[:2]
+
+            # Kwaliteit 85: goede balans tussen bestandsgrootte en genoeg
+            # detail voor training — standaard cv2.imwrite gebruikt ~95%,
+            # wat onnodig grote bestanden geeft voor dit doel.
+            cv2.imwrite(
+                os.path.join(ch_dir, f"{bestandsnaam_basis}.jpg"),
+                frame_bgr,
+                [cv2.IMWRITE_JPEG_QUALITY, 85],
+            )
+
+            with open(os.path.join(ch_dir, f"{bestandsnaam_basis}.txt"), "w") as f:
+                for x1, y1, x2, y2 in bboxes:
+                    cx = ((x1 + x2) / 2) / w
+                    cy = ((y1 + y2) / 2) / h
+                    bw = (x2 - x1) / w
+                    bh = (y2 - y1) / h
+                    f.write(f"0 {cx:.6f} {cy:.6f} {bw:.6f} {bh:.6f}\n")
+        except Exception as exc:
+            try:
+                self._logger.warning(f"training-data dump mislukt: {exc}")
+            except Exception:
+                pass
+
     def _maybe_log_bbox_sizes(self, bboxes: list, now_s: float) -> None:
         """Throttled (~5s) average-bbox-size readout per channel, for tuning the
         oversize filter. Reports sizes against the on-mask set BEFORE the area
@@ -646,6 +697,7 @@ class InferenceWorker:
                         merged for merged, members in clusters if len(members) > 1
                     ]
                 merged_multi_set = set(merged_multi)
+                self._maybeDumpTrainingFrame(frame.bgr, bboxes, time.monotonic())
 
                 # Assign each final on-channel piece a stable ``sv_bt_track_id``.
                 # Called every cycle — including empty ones — so the tracker ages

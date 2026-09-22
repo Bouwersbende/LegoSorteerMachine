@@ -1,3 +1,5 @@
+import json
+import os
 import time
 from enum import Enum
 from typing import Optional
@@ -232,21 +234,44 @@ class TwoPieceClassificationChannel(Rev01BaseState):
         maakt GEEN eigen, aparte Chute aan (dat zou de positie-tracking uit
         sync kunnen laten lopen met het echte, lopende systeem)."""
         try:
-            from irl.bin_layout import getBinLayout
+            from irl.bin_layout import getBinLayout, mkLayoutFromConfig, applyCategories
             from subsystems.distribution.chute import BinAddress
+            from local_state import get_bin_categories
 
             chute = getattr(self.irl, "chute", None)
             if chute is None:
                 return
-            layout = getBinLayout()
-            doel_categorieen = {"overig", "misc"}
+            # GEPATCHT: 3 stappen nodig om de ECHTE, live categorie-
+            # toewijzingen te krijgen — getBinLayout() geeft alleen
+            # bakje-GROOTTES (small/medium/big), mkLayoutFromConfig() bouwt
+            # daar een lege DistributionLayout van, en pas applyCategories()
+            # (met de apart-opgeslagen get_bin_categories()) vult de echte
+            # .category_ids per bakje in — exact dezelfde stappen die
+            # Positioning zelf ook gebruikt.
+            layout = mkLayoutFromConfig(getBinLayout())
+            opgeslagen_categorieen = get_bin_categories()
+            if opgeslagen_categorieen is not None:
+                applyCategories(layout, opgeslagen_categorieen)
+            # GEPATCHT: gebruik het ACTIEVE profiel's eigen default_category_id
+            # i.p.v. de vaste tekst "overig" — zodat dit werkt ongeacht welke
+            # naam jij zelf kiest voor je restcategorie in een profiel-JSON.
+            # "misc" blijft ALTIJD meegenomen, want dat is basically's eigen,
+            # systeem-vaste constante (MISC_CATEGORY), los van je profielkeuze.
+            doel_categorieen = {"misc"}
+            profiel_pad = getattr(self.gc, "sorting_profile_path", None)
+            if profiel_pad and os.path.exists(profiel_pad):
+                try:
+                    with open(profiel_pad) as f:
+                        profiel = json.load(f)
+                    default_cat = profiel.get("default_category_id")
+                    if default_cat:
+                        doel_categorieen.add(str(default_cat))
+                except Exception:
+                    pass
             for layer_idx, layer in enumerate(layout.layers):
-                # GEPATCHT: layer.sections is List[List[str]] — elke "bin" is
-                # gewoon een lijst met category_ids, GEEN apart Bin-object
-                # met een .bins/.category_ids-attribuut.
                 for section_idx, section in enumerate(layer.sections):
-                    for bin_idx, bin_category_ids in enumerate(section):
-                        if doel_categorieen & set(bin_category_ids):
+                    for bin_idx, b in enumerate(section.bins):
+                        if doel_categorieen & set(b.category_ids):
                             address = BinAddress(
                                 layer_index=layer_idx,
                                 section_index=section_idx,

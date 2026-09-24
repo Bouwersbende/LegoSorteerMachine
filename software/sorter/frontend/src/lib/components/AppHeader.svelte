@@ -457,6 +457,15 @@
 					Bins
 				</a>
 				<a
+					href="/missing-pieces"
+					class="px-3 py-1.5 text-sm font-medium transition-colors {page.url.pathname ===
+					'/missing-pieces'
+						? 'border-b-2 border-primary text-primary'
+						: 'text-text-muted hover:bg-bg hover:text-text'}"
+				>
+					Missing
+				</a>
+				<a
 					href="/profiles"
 					class="px-3 py-1.5 text-sm font-medium transition-colors {page.url.pathname ===
 					'/profiles'

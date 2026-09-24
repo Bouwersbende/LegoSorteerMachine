@@ -18,7 +18,7 @@ dependencies = [
     "lap>=0.5.12",
     "ncnn>=1.0.20260114",
     "numpy>=2.4.2",
-    "onnxruntime>=1.23.2",
+    "onnxruntime-gpu==1.20",
     "openai>=2.30.0",
     "opencv-python>=4.13.0.92",
     "pillow>=12.1.0",

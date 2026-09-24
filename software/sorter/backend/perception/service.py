@@ -17,6 +17,7 @@ hot path.
 """
 
 from __future__ import annotations
+from perception.runtime import OnnxYoloRuntime
 
 import hashlib
 import threading
@@ -829,7 +830,7 @@ def build(
     irl_config: Any,
     camera_service: Any,
     model_path_lookup,                  # callable: algorithm_id -> (model_path, imgsz) or None
-    runtime_factory=RknnYoloRuntime,    # injectable for tests
+    runtime_factory=OnnxYoloRuntime,    # gepatcht: was RknnYoloRuntime, werkt niet zonder NPU
     conf_thresholds: Optional[Dict[int, float]] = None,
     on_c3_exit_edge: Optional[OnExitEdge] = None,
 ) -> PerceptionService:

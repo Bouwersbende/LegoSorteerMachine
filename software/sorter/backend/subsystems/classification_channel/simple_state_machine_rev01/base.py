@@ -176,6 +176,102 @@ class Rev01BaseState(BaseState):
         self.logger.info(f"{LOG_TAG} abandoning in-flight piece {obj.uuid[:8]} ({reason})")
         self.emitKnownObject()
 
+    _color_rgb_cache: dict[str, str] = {}
+
+    def _getColorRgb(self, color_id: str) -> Optional[str]:
+        """Haalt de RGB-hex van een BrickLink color_id op, gecachet."""
+        if not Rev01BaseState._color_rgb_cache:
+            try:
+                import hive_metadata
+                colors = hive_metadata.listBrickLinkColors(self.gc)
+                for c in colors:
+                    cid = str(c.get("id"))
+                    rgb = c.get("rgb")
+                    if cid and rgb:
+                        Rev01BaseState._color_rgb_cache[cid] = rgb
+            except Exception:
+                pass
+        return Rev01BaseState._color_rgb_cache.get(str(color_id))
+
+    @staticmethod
+    def _measureDominantColorRgb(frames: list) -> Optional[tuple[int, int, int]]:
+        """Bemonstert een raster van punten verspreid over de foto's — RAND
+        overgeslagen (achtergrond) EN het CENTRUM overgeslagen (gaten/naden/
+        schaduw-details zitten daar het vaakst, en kunnen anders de meting
+        laten kantelen naar een te donkere kleur) — en pakt de MEEST
+        VOORKOMENDE kleur-groep uit de resterende 'ring', niet het gemiddelde."""
+        if not frames:
+            return None
+        frame = frames[len(frames) // 2]
+        h, w = frame.shape[:2]
+        if h < 10 or w < 10:
+            return None
+        # GEPATCHT (parameter-sweep over 10.000 echte foto's, zie
+        # test_kleur_instellingen.py): rand_marge=0.20, minimale centrum-
+        # uitsluiting, raster=12, bucket=48 gaf de hoogste gemiddelde
+        # dominantie (59% vs eerdere 43%) en het minste aantal zwakke
+        # metingen (2 vs eerdere 26, van in totaal getest). Bucket=48 bleek
+        # verreweg de grootste factor; centrum-uitsluiting is met deze
+        # bucket-grootte bijna niet meer nodig, maar een kleine marge (0.05)
+        # blijft als voorzichtigheid tegen een uitzonderlijk groot, gecentreerd
+        # gat/naad.
+        rand_marge = 0.20
+        centrum_halve_breedte = 0.05
+        bucket = 48
+        raster = 12
+        stalen = []
+        for i in range(raster):
+            for j in range(raster):
+                fx = rand_marge + (1 - 2 * rand_marge) * (i / (raster - 1))
+                fy = rand_marge + (1 - 2 * rand_marge) * (j / (raster - 1))
+                if abs(fx - 0.5) < centrum_halve_breedte and abs(fy - 0.5) < centrum_halve_breedte:
+                    continue
+                x, y = int(fx * w), int(fy * h)
+                b, g, r = frame[y, x]
+                stalen.append((int(r) // bucket * bucket, int(g) // bucket * bucket, int(b) // bucket * bucket))
+        if not stalen:
+            return None
+        from collections import Counter
+        meest_voorkomend, _ = Counter(stalen).most_common(1)[0]
+        return meest_voorkomend
+
+    # Als Brickognize's TOP-kandidaat minstens dit veel hoger scoort dan de
+    # OP-1-NA-BESTE kandidaat, vertrouwen we Brickognize's eigen keuze — een
+    # groot eigen score-verschil betekent dat ZIJ vrij zeker zijn, en onze
+    # eigen meting kan misleid zijn (bv. reflectie, klein stukje, een detail
+    # dat toch nog binnen het bemonsterde gebied viel).
+    _COLOR_SCORE_GAP_THRESHOLD = 0.25
+
+    def _pickClosestColorCandidate(self, colors: list[dict], frames: list) -> Optional[dict]:
+        """Combinatie: vertrouw Brickognize's EIGEN top-keuze als hun eigen
+        score-verschil met de nummer 2 groot is — gebruik anders onze EIGEN,
+        gemeten dominante pixelkleur om te kiezen tussen hun kandidaten."""
+        if not colors:
+            return None
+        gesorteerd = sorted(colors, key=lambda c: c.get("score", 0), reverse=True)
+        if len(gesorteerd) >= 2:
+            top_score = gesorteerd[0].get("score", 0)
+            tweede_score = gesorteerd[1].get("score", 0)
+            if (top_score - tweede_score) >= self._COLOR_SCORE_GAP_THRESHOLD:
+                return gesorteerd[0]
+        gemeten = self._measureDominantColorRgb(frames)
+        if gemeten is None:
+            return gesorteerd[0]
+        mr, mg, mb = gemeten
+        beste, kleinste_afstand = None, None
+        for c in colors:
+            rgb = self._getColorRgb(str(c.get("id", "")))
+            if not rgb:
+                continue
+            rgb = rgb.lstrip("#")
+            if len(rgb) != 6:
+                continue
+            cr, cg, cb = (int(rgb[i:i + 2], 16) for i in (0, 2, 4))
+            afstand = (mr - cr) ** 2 + (mg - cg) ** 2 + (mb - cb) ** 2
+            if kleinste_afstand is None or afstand < kleinste_afstand:
+                beste, kleinste_afstand = c, afstand
+        return beste or gesorteerd[0]
+
     @staticmethod
     def encodeFrame(frame: np.ndarray) -> Optional[str]:
         # Quality 90: these crops are persisted to disk (piece_image_store) and
@@ -749,7 +845,7 @@ class Rev01BaseState(BaseState):
             else:
                 obj.classification_status = ClassificationStatus.not_found
             if colors:
-                best_color = max(colors, key=lambda c: c.get("score", 0))
+                best_color = self._pickClosestColorCandidate(colors, frames) or max(colors, key=lambda c: c.get("score", 0))
                 obj.color_id = str(best_color.get("id", "any_color"))
                 obj.color_name = str(best_color.get("name", "Any Color"))
                 obj.color_confidence = best_color.get("score")

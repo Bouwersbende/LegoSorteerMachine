@@ -131,28 +131,17 @@ class Positioning(BaseState):
                 return DistributionState.READY
 
             if piece.too_big:
-                # Oversize for any real bin — send it down the center of the
-                # chute to the misc bottom bin (open every usable door so it
-                # falls straight through). Never claims a bin, never raises a
-                # no-bin incident.
+                # GEPATCHT: forceer NIET meer MISC_CATEGORY — een "too_big"
+                # vlag is een grove/algemene schatting, geen garantie dat het
+                # stukje ECHT nergens past. Laat het gewoon normaal routeren
+                # op basis van zijn eigen herkenning; de bestaande
+                # _exceedsLayerMaxDimension-check verderop vangt het specifieke
+                # geval op waar het stukje echt te groot is voor de laag van
+                # ZIJN eigen toegewezen bakje (preciezer dan een blanket-check).
                 self.logger.info(
-                    f"Positioning: piece {piece.uuid} is too big "
-                    f"({piece.max_dimension_mm}mm) — passthrough to misc bottom bin"
+                    f"Positioning: piece {piece.uuid} flagged too_big "
+                    f"({piece.max_dimension_mm}mm) — routing normally, per-layer size check applies"
                 )
-                self._clearBinsFullAlertIfOwned()
-                self._clearChuteJamAlertIfOwned()
-                self._openAllDoorsForPassthrough()
-                piece.stage = PieceStage.distributing
-                piece.distributing_at = time.time()
-                piece.distribution_target_selected_at = piece.distributing_at
-                piece.category_id = MISC_CATEGORY
-                piece.destination_bin = None
-                piece.updated_at = time.time()
-                self._piece = piece
-                self.event_queue.put(knownObjectToEvent(piece))
-                self._setOccupancyState("positioning.passthrough_too_big")
-                return DistributionState.READY
-
             if piece.part_id is not None:
                 category_id = self.sorting_profile.getCategoryIdForPart(piece.part_id, piece.color_id)
             else:
@@ -826,9 +815,12 @@ class Positioning(BaseState):
                         continue
                     count = piece_counts.get((layer_idx, section_idx, bin_idx), 0)
                     is_full = max_per_bin is not None and count >= max_per_bin
+                    # GEPATCHT (test-doeleinden): MISC mag nu WEL matchen als het
+                    # daadwerkelijk aan dit bakje is toegewezen (category_id in
+                    # b.category_ids) — was hardgecodeerd uitgesloten, ongeacht
+                    # of de gebruiker het via de UI toegewezen had.
                     if (
-                        category_id != MISC_CATEGORY
-                        and category_id in b.category_ids
+                        category_id in b.category_ids
                         and not is_full
                     ):
                         matching_candidates.append(address)

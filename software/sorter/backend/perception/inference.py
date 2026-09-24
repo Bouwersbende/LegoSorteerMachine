@@ -84,8 +84,23 @@ _BBOX_SIZE_LOG_THROTTLE_S = 5.0
 # boxes that overlap or sit within this many pixels of each other into one piece
 # BEFORE tracking + zone attribution. C4 ONLY: the C2/C3 feeder logic counts raw
 # boxes per zone and would break if merged. Override via env for tuning.
+def _iouForMergeCheck(a: tuple, b: tuple) -> float:
+    ax1, ay1, ax2, ay2 = a
+    bx1, by1, bx2, by2 = b
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    iw, ih = max(0, ix2 - ix1), max(0, iy2 - iy1)
+    intersection = iw * ih
+    if intersection <= 0:
+        return 0.0
+    area_a = max(0, ax2 - ax1) * max(0, ay2 - ay1)
+    area_b = max(0, bx2 - bx1) * max(0, by2 - by1)
+    union = area_a + area_b - intersection
+    return intersection / union if union > 0 else 0.0
+
+
 _CLASSIFICATION_CHANNEL_ID = 4
-_C4_BBOX_MERGE_GAP_PX = float(os.environ.get("SORTER_C4_BBOX_MERGE_GAP_PX", "14"))
+_C4_BBOX_MERGE_GAP_PX = float(os.environ.get("SORTER_C4_BBOX_MERGE_GAP_PX_fout", "30"))
 
 
 def _now_ms() -> float:
@@ -185,6 +200,7 @@ class InferenceWorker:
         self._was_in_exit: bool = False
         self._last_summary_log_ts: float = 0.0
         self._last_size_log_ts: float = 0.0
+        self._last_training_dump_ts: float = 0.0
         # Channel mask area + bounding extent in pixels, precomputed once (mask
         # is immutable). Used by the oversize-bbox filters and the size readout.
         self._mask_area_px: float = float(int(np.count_nonzero(channel_def.mask)))
@@ -476,6 +492,56 @@ class InferenceWorker:
         except Exception:
             pass
 
+    _TRAINING_DUMP_CHANNELS = {2, 3}
+    _TRAINING_DUMP_THROTTLE_S = 3.0
+    _TRAINING_DUMP_ROOT = os.environ.get("DETECTION_TRAINING_DUMP_ROOT", "")
+    _TRAINING_DUMP_ENABLED = bool(os.environ.get("DUMP_DETECTION_TRAINING_DATA", "").strip())
+
+    def _maybeDumpTrainingFrame(self, frame_bgr, bboxes: list, now_s: float) -> None:
+        """GEPATCHT: sla, alleen voor C2/C3 en getemporiseerd, het VOLLEDIGE,
+        ongesneden camerabeeld + alle gedetecteerde bounding boxes op (YOLO-
+        formaat labelbestand) — bedoeld als trainingsdata voor een apart,
+        nieuw Hailo-detectiemodel. Staat standaard UIT; activeer met de
+        omgevingsvariabele DUMP_DETECTION_TRAINING_DATA=1."""
+        if not self._TRAINING_DUMP_ENABLED:
+            return
+        if self._channel_def.channel_id not in self._TRAINING_DUMP_CHANNELS:
+            return
+        if now_s - self._last_training_dump_ts < self._TRAINING_DUMP_THROTTLE_S:
+            return
+        self._last_training_dump_ts = now_s
+        try:
+            import cv2
+
+            root = self._TRAINING_DUMP_ROOT or "/home/bouwersbende/detection_training_dump"
+            ch_dir = os.path.join(root, f"ch{self._channel_def.channel_id}")
+            os.makedirs(ch_dir, exist_ok=True)
+
+            bestandsnaam_basis = f"{int(now_s * 1000)}"
+            h, w = frame_bgr.shape[:2]
+
+            # Kwaliteit 85: goede balans tussen bestandsgrootte en genoeg
+            # detail voor training — standaard cv2.imwrite gebruikt ~95%,
+            # wat onnodig grote bestanden geeft voor dit doel.
+            cv2.imwrite(
+                os.path.join(ch_dir, f"{bestandsnaam_basis}.jpg"),
+                frame_bgr,
+                [cv2.IMWRITE_JPEG_QUALITY, 85],
+            )
+
+            with open(os.path.join(ch_dir, f"{bestandsnaam_basis}.txt"), "w") as f:
+                for x1, y1, x2, y2 in bboxes:
+                    cx = ((x1 + x2) / 2) / w
+                    cy = ((y1 + y2) / 2) / h
+                    bw = (x2 - x1) / w
+                    bh = (y2 - y1) / h
+                    f.write(f"0 {cx:.6f} {cy:.6f} {bw:.6f} {bh:.6f}\n")
+        except Exception as exc:
+            try:
+                self._logger.warning(f"training-data dump mislukt: {exc}")
+            except Exception:
+                pass
+
     def _maybe_log_bbox_sizes(self, bboxes: list, now_s: float) -> None:
         """Throttled (~5s) average-bbox-size readout per channel, for tuning the
         oversize filter. Reports sizes against the on-mask set BEFORE the area
@@ -623,12 +689,15 @@ class InferenceWorker:
                 # source), drawn distinctly. C2/C3 are left untouched.
                 pre_merge_bboxes = list(bboxes)
                 merged_multi: list = []
+                merged_multi_set: set = set()
                 if self._channel_def.channel_id == _CLASSIFICATION_CHANNEL_ID:
                     clusters = mergeNearbyBboxes(bboxes, _C4_BBOX_MERGE_GAP_PX)
                     bboxes = [merged for merged, _members in clusters]
                     merged_multi = [
                         merged for merged, members in clusters if len(members) > 1
                     ]
+                merged_multi_set = set(merged_multi)
+                self._maybeDumpTrainingFrame(frame.bgr, bboxes, time.monotonic())
 
                 # Assign each final on-channel piece a stable ``sv_bt_track_id``.
                 # Called every cycle — including empty ones — so the tracker ages
@@ -665,6 +734,9 @@ class InferenceWorker:
                         zone_code=zone_code,
                         bbox=bbox,
                         sv_bt_track_id=track_id_by_bbox.get(bbox),
+                        is_merged_multi=any(
+                            _iouForMergeCheck(bbox, m) > 0.5 for m in merged_multi_set
+                        ),
                     )
                     for gap, sec, zone_code, bbox in orderedPieceObservations(
                         bboxes, self._channel_def

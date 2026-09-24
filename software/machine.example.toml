@@ -1,155 +1,132 @@
-# Machine-specific parameters
-# Set MACHINE_SPECIFIC_PARAMS_PATH env var to point to your copy of this file.
-# This file is for parameters that vary between machines and local setups.
 
 [servo]
-# For PCA9685 (default):
-# backend = "pca9685"
-# PCA9685 open/closed angles are calibrated per-layer (see [layers] below), not
-# globally — there is no machine-wide default open/closed angle.
+backend = "pca9685"
 
-# For Waveshare SC bus servos, uncomment below:
-# backend = "waveshare"
-# port = "/dev/cu.usbmodem5A7C1215731"  # optional, auto-detected if omitted
-#
-# [[servo.channels]]
-# id = 1
-# invert = false
-#
-# [[servo.channels]]
-# id = 2
-# invert = false
+[[servo.channels]]
+id = 0
+invert = false
 
-# Each entry in sections is one layer's bin layout (bottom to top).
-# servo_open_angles / servo_closed_angles set the PCA9685 servo open/closed
-# angles per layer index. A layer is only "calibrated" (and driven on home)
-# when both its open and closed angle are set.
 [layers]
-sections = [
-    [["medium", "medium"], ["medium", "medium"], ["medium", "medium"], ["medium", "medium"], ["medium", "medium"], ["medium", "medium"]],
-    [["medium", "medium"], ["medium", "medium"], ["medium", "medium"], ["medium", "medium"], ["medium", "medium"], ["medium", "medium"]],
-]
-# servo_open_angles = {1 = 25}
-# servo_closed_angles = {1 = 110}
+sections = [[["medium", "medium"], ["medium", "medium"], ["medium", "medium"], ["medium", "medium"], ["medium", "medium"], ["medium", "medium"]], [["medium", "medium"], ["medium", "medium"], ["medium", "medium"], ["medium", "medium"], ["medium", "medium"], ["medium", "medium"]]]
 
-# [layers.servo_open_angles]
-# 0 = 25
-# 3 = 0
-# 4 = 28
-
-# [layers.servo_closed_angles]
-# 0 = 105
-# 3 = 65
-# 4 = 78
-
-# --- Chute positioning calibration ---
-# These values define where the first bin center sits after homing and how much
-# angular width each divider pillar consumes. They directly affect how the chute
-# computes bin center positions around the ring.
-
-# [chute]
-# home_pin_channel = 3
-# first_bin_center = 8.4
-# pillar_width_deg = 1.9
-# endstop_active_high = true
-
-# --- Carousel endstop polarity ---
-# The carousel home sensor is on feeder input channel 2.
-# Set active high when that input reads High at the exact
-# moment the optical endstop is physically triggered.
-
-# [carousel]
-# home_pin_channel = 2
-# endstop_active_high = false
-
-# --- Machine setup / topology ---
-# type = "standard_carousel" (default): FIDA + carousel + classification chamber.
-# type = "classification_channel": experimental setup with a dedicated
-# classification C-channel instead of the carousel/chamber handoff.
-# type = "manual_carousel": operators place parts directly into the carousel.
-# Changing the setup requires reset + re-home.
-
-# [machine_setup]
-# type = "classification_channel"
-
-# --- Feeding mode ---
-# Legacy compatibility field. The UI now persists [machine_setup] and derives
-# feeding.mode from it automatically.
-# mode = "auto_channels" (default): use the full automatic feeder path.
-# mode = "manual_carousel": operators place parts directly into the carousel
-# dropzone and the machine takes over from there.
-
-# [feeding]
-# mode = "manual_carousel"
-
-# --- Stepper binding and direction overrides ---
-# Use stepper_bindings when the physical wiring does not match the firmware's
-# default logical names. Example: carousel motor physically wired to feeder E0,
-# while the firmware reports that channel as c_channel_1_rotor.
-#
-# [stepper_bindings]
-# carousel = "c_channel_1_rotor"
-# c_channel_1 = "carousel"
-#
-# Use stepper_direction_inverts to flip logical CW / CCW without reflashing.
-#
-# [stepper_direction_inverts]
-# carousel = false
-
-# --- Camera configuration ---
-# layout = "default" (default): single feeder camera + classification cameras.
-#   Camera indices are assigned from the Settings → Cameras page in the UI.
-#
-# layout = "split_feeder": separate camera per c-channel + carousel.
-#   Indices are OpenCV device indices.
-#   Carousel and classification cameras may also use a URL source
-#   (e.g. MJPEG stream from IP Webcam app via ADB or a local scrcpy bridge).
-
-# required to boot
 [cameras]
 layout = "split_feeder"
 feeder = 0
 carousel = 1
-classification_top = 2
-c_channel_2 = 3
-c_channel_3 = 4
-# carousel = "http://127.0.0.1:18081/carousel.mjpg"
-# classification_top = "http://localhost:8080/video"
+c_channel_2 = 4
+classification_channel = 0
+c_channel_3 = 2
 
-# Per-role capture mode. STRONGLY RECOMMENDED on Linux. If omitted, OpenCV's V4L2
-# backend negotiates YUYV by default, which on USB 2.0 webcams either falls back
-# to a tiny resolution / single-digit fps OR exhausts the bus's iso bandwidth
-# (~480 Mbps shared) and STREAMON returns "No space left on device". MJPG is
-# compressed by the camera and uses ~10x less bandwidth, so multi-cam setups on
-# a single USB 2.0 bus only fit if you force MJPG here. macOS / AVFoundation
-# usually picks MJPG on its own; Linux does not.
-# [camera_capture_modes.feeder]
-# fourcc = "MJPG"
-# width = 1280
-# height = 720
-# fps = 30
-
-# [camera_picture_settings.c_channel_2]
-# rotation = 0
-# flip_horizontal = false
-# flip_vertical = false
-
-# [camera_picture_settings.carousel]
-# rotation = 0
-# flip_horizontal = false
-# flip_vertical = false
-
-# Generated by target calibration. Usually not hand-edited.
-# [camera_color_profiles.carousel]
-# enabled = true
-# matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
-# bias = [0.0, 0.0, 0.0]
-
-[stepper_current_overrides]
-# default = 16, max = 31
-
-# [stepper_current_overrides.chute_stepper]
-# irun = 16
+[stepper_current_overrides.carousel]
+irun = 31
+ihold = 4
 
 [stepper_direction_inverts]
-carousel = true
+carousel = false
+c_channel_1 = true
+c_channel_3 = true
+
+[machine]
+nickname = "Blitzcrank"
+
+[camera_capture_modes.classification_channel]
+width = 3840
+height = 2160
+fps = 30
+fourcc = "MJPG"
+
+[chute]
+first_bin_center = 8.5
+pillar_width_deg = 8.25
+num_sections = 6
+section_width_deg = 51.75
+first_section_offset_deg = -4.4375
+endstop_active_high = false
+operating_speed_microsteps_per_second = 3000
+
+[detection.feeder]
+algorithm = "bundled:c-chamber-combined-yolo11s-320"
+openrouter_model = "google/gemini-3-flash-preview"
+
+[detection.feeder.algorithm_by_role]
+c_channel_2 = "hive:hive-a05ec118-7e56-4a60-afc6-72affa30fdcd-onnx"
+c_channel_3 = "hive:hive-a05ec118-7e56-4a60-afc6-72affa30fdcd-onnx"
+carousel = "bundled:c-chamber-combined-yolo11s-320"
+
+[detection.carousel]
+algorithm = "hive:hive-a05ec118-7e56-4a60-afc6-72affa30fdcd-onnx"
+
+[camera_color_profiles.classification_channel]
+enabled = false
+matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+bias = [0.0, 0.0, 0.0]
+
+[camera_color_profiles.carousel]
+enabled = false
+matrix = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]
+bias = [0.0, 0.0, 0.0]
+
+[camera_device_settings.classification_channel]
+auto_white_balance = true
+auto_exposure = false
+autofocus = false
+sharpness = 50.0
+contrast = 53.0
+gain = 54.0
+exposure = 12.0
+saturation = 64.0
+brightness = 2.0
+
+[camera_device_settings.carousel]
+auto_white_balance = false
+white_balance_temperature = 4650.0
+
+[camera_picture_settings.classification_channel]
+rotation = 0
+flip_horizontal = false
+flip_vertical = false
+
+[classification_channel]
+mode = "two_piece_state_machine_rev01"
+
+[feeder]
+mode = "pulse_perception_rev01"
+
+[feeder_pulse_perception]
+forward_direction_sign = 1
+ch1_move_speed_usteps_per_s = 2000
+ch2_move_speed_usteps_per_s = 2000
+ch3_move_speed_usteps_per_s = 2000
+ch1_max_move_output_deg = 120
+ch2_max_move_output_deg = 120
+ch3_max_move_output_deg = 120
+min_move_output_deg = 0.1
+drop_pulse_output_deg = 30
+drop_pulse_pause_ms = 100
+exit_pulse_output_deg = 8
+exit_pulse_pause_ms = 100
+ch1_pulse_output_deg = 1
+ch1_pulse_pause_ms = 300
+gate_ch3_on_classification_ready = true
+enable_ch1 = true
+enable_ch2 = true
+enable_ch3 = true
+drop_zone_persistence_ms = 500
+ch2_greedy_enabled = true
+ch3_greedy_enabled = true
+greedy_pulse_output_deg = 30
+greedy_pulse_pause_ms = 250
+stuck_watchdog_enabled = true
+stuck_no_progress_ms = 30000
+stuck_progress_epsilon_deg = 3
+stuck_nudge_output_deg = 4
+stuck_max_nudge_attempts = 3
+
+[stepper_stallguard.carousel]
+sgthrs = 148
+tcoolthrs = 150
+enabled = true
+
+[classification_providers]
+color_provider = "brickognize"
+mold_provider = "brickognize"

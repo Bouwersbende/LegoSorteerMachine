@@ -13,6 +13,7 @@ from local_state import (
     get_api_keys,
     get_bin_categories,
     get_current_bin_contents_snapshot,
+    get_current_part_piece_count,
     get_channel_polygons,
     get_classification_polygons,
     get_classification_training_state,
@@ -230,6 +231,51 @@ class LocalStateMigrationTests(unittest.TestCase):
         clear_current_session_bins(scope="bin", layer_index=0, section_index=0, bin_index=0)
         cleared = get_current_bin_contents_snapshot()
         self.assertEqual([], cleared["bins"])
+
+    def test_get_current_part_piece_count_scopes_by_color_and_by_session(self) -> None:
+        initialize_local_state()
+        start_new_sorting_session(reason="test")
+
+        record_piece_distribution(
+            {
+                "uuid": "piece-a",
+                "destination_bin": [0, 0, 0],
+                "distributed_at": 10.0,
+                "part_id": "3001",
+                "color_id": "15",
+                "category_id": "zakje1",
+            }
+        )
+        record_piece_distribution(
+            {
+                "uuid": "piece-b",
+                "destination_bin": [0, 0, 0],
+                "distributed_at": 11.0,
+                "part_id": "3001",
+                "color_id": "15",
+                "category_id": "zakje1",
+            }
+        )
+        record_piece_distribution(
+            {
+                "uuid": "piece-c",
+                "destination_bin": [0, 0, 0],
+                "distributed_at": 12.0,
+                "part_id": "3001",
+                "color_id": "9",
+                "category_id": "zakje1",
+            }
+        )
+
+        self.assertEqual(2, get_current_part_piece_count("3001", "15"))
+        self.assertEqual(1, get_current_part_piece_count("3001", "9"))
+        self.assertEqual(0, get_current_part_piece_count("3001", "1"))
+        self.assertEqual(3, get_current_part_piece_count("3001", None))
+
+        # A fresh session resets the count back to zero.
+        start_new_sorting_session(reason="test-reset")
+        self.assertEqual(0, get_current_part_piece_count("3001", "15"))
+        self.assertEqual(0, get_current_part_piece_count("3001", None))
 
     def test_bin_snapshots_accumulate_layers_and_close_on_all_clear(self) -> None:
         initialize_local_state()

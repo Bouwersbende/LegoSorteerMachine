@@ -54,6 +54,11 @@
 	let carouselError = $state<string | null>(null);
 	let carouselStatus = $state('');
 	let carouselEndstopActiveHigh = $state(false);
+	// True once the operator has touched a carousel config field without saving
+	// yet. The 1.2s live-status poll below re-fetches saved config alongside
+	// live hardware state, so without this guard it stomps in-progress edits
+	// before the user can hit save.
+	let carouselDirty = $state(false);
 	let carouselLive = $state<CarouselLiveStatus>({
 		live_available: false,
 		endstop_triggered: null,
@@ -78,6 +83,8 @@
 	let chuteFirstBinCenter = $state(8.25);
 	let chutePillarWidthDeg = $state(8.25);
 	let chuteEndstopActiveHigh = $state(true);
+	// Same guard as carouselDirty, above, for the chute config fields.
+	let chuteDirty = $state(false);
 	let chuteLive = $state<ChuteLiveStatus>({
 		live_available: false,
 		endstop_triggered: null,
@@ -131,7 +138,9 @@
 			let configuredHomePinChannel: number | null = null;
 			if (configRes.ok) {
 				const configPayload = await configRes.json();
-				carouselEndstopActiveHigh = Boolean(configPayload?.endstop_active_high ?? false);
+				if (!carouselDirty) {
+					carouselEndstopActiveHigh = Boolean(configPayload?.endstop_active_high ?? false);
+				}
 				configuredHomePinChannel = optionalChannel(configPayload?.home_pin_channel);
 			}
 			if (liveRes.ok) {
@@ -140,7 +149,7 @@
 					...livePayload,
 					home_pin_channel: livePayload.home_pin_channel ?? configuredHomePinChannel
 				};
-				if (typeof livePayload.endstop_active_high === 'boolean') {
+				if (!carouselDirty && typeof livePayload.endstop_active_high === 'boolean') {
 					carouselEndstopActiveHigh = livePayload.endstop_active_high;
 				}
 			} else {
@@ -161,9 +170,11 @@
 			let configuredHomePinChannel: number | null = null;
 			if (configRes.ok) {
 				const configPayload = await configRes.json();
-				chuteFirstBinCenter = Number(configPayload?.first_bin_center ?? 8.25);
-				chutePillarWidthDeg = Number(configPayload?.pillar_width_deg ?? 8.25);
-				chuteEndstopActiveHigh = Boolean(configPayload?.endstop_active_high ?? true);
+				if (!chuteDirty) {
+					chuteFirstBinCenter = Number(configPayload?.first_bin_center ?? 8.25);
+					chutePillarWidthDeg = Number(configPayload?.pillar_width_deg ?? 8.25);
+					chuteEndstopActiveHigh = Boolean(configPayload?.endstop_active_high ?? true);
+				}
 				configuredHomePinChannel = optionalChannel(configPayload?.home_pin_channel);
 			}
 			if (liveRes.ok) {
@@ -172,7 +183,7 @@
 					...livePayload,
 					home_pin_channel: livePayload.home_pin_channel ?? configuredHomePinChannel
 				};
-				if (typeof livePayload.endstop_active_high === 'boolean') {
+				if (!chuteDirty && typeof livePayload.endstop_active_high === 'boolean') {
 					chuteEndstopActiveHigh = livePayload.endstop_active_high;
 				}
 			} else {
@@ -217,6 +228,7 @@
 			if (!res.ok) throw new Error(await res.text());
 			const payload = await res.json();
 			carouselStatus = payload?.message ?? 'Carousel settings saved.';
+			carouselDirty = false;
 			await loadCarouselSettings();
 		} catch (e: any) {
 			carouselError = e.message ?? 'Failed to save carousel settings';
@@ -315,6 +327,7 @@
 			if (!res.ok) throw new Error(await res.text());
 			const payload = await res.json();
 			chuteStatus = payload?.message ?? 'Chute settings saved.';
+			chuteDirty = false;
 			await loadChuteSettings();
 		} catch (e: any) {
 			chuteError = e.message ?? 'Failed to save chute settings';
@@ -378,6 +391,8 @@
 			'__local__';
 		if (machineKey === loadedMachineKey) return;
 		loadedMachineKey = machineKey;
+		carouselDirty = false;
+		chuteDirty = false;
 		void loadAll();
 	});
 
@@ -654,6 +669,7 @@
 						type="number"
 						step="0.1"
 						bind:value={chuteFirstBinCenter}
+						oninput={() => (chuteDirty = true)}
 						class="setup-control px-3 py-2 text-text"
 					/>
 				</label>
@@ -663,6 +679,7 @@
 						type="number"
 						step="0.1"
 						bind:value={chutePillarWidthDeg}
+						oninput={() => (chuteDirty = true)}
 						class="setup-control px-3 py-2 text-text"
 					/>
 				</label>

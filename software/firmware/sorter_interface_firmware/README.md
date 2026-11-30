@@ -28,6 +28,15 @@ It is recommended to open this project using Visual Studio Code with the RP2040 
     picotool load -f sorter_interface_firmware.uf2
     ```
 
+## Continuous Integration
+
+GitHub Actions builds the feeder and distribution firmware for the Basically v1.1
+and v1.2 boards on every pull request targeting `dev` or `main` and every push to
+either branch.
+Each successful variant build is available as a downloadable `.uf2` artifact
+from that workflow run for 30 days. These CI artifacts are for testing and
+installation; versioned releases and rollback procedures are not configured yet.
+
 ## Custom Build Options
 
 You can customize the firmware build using CMake options:

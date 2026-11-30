@@ -1,5 +1,5 @@
 NPROC := $(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)
-PICO_SDK_VERSION := 2.2.0
+PICO_SDK_VERSION := 2.3.0
 PICO_DEPS_DIR := $(shell pwd)/.pico-deps
 PICO_SDK_PATH := $(PICO_DEPS_DIR)/pico-sdk
 PICOTOOL_CACHE := $(PICO_DEPS_DIR)/picotool

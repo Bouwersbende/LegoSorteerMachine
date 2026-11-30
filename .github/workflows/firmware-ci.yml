@@ -1,0 +1,97 @@
+name: Firmware CI
+
+on:
+  pull_request:
+    branches:
+      - dev
+      - main
+  push:
+    branches:
+      - dev
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-firmware:
+    name: Build ${{ matrix.role }} / ${{ matrix.hardware }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - role: feeder
+            hardware: basically-v1-1
+            hardware_option: HW_BASICALLY_V1_1
+          - role: distribution
+            hardware: basically-v1-1
+            hardware_option: HW_BASICALLY_V1_1
+          - role: feeder
+            hardware: basically-v1-2
+            hardware_option: HW_BASICALLY_V1_2
+          - role: distribution
+            hardware: basically-v1-2
+            hardware_option: HW_BASICALLY_V1_2
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Cache Raspberry Pi Pico SDK
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pico-sdk
+          key: pico-sdk-2.3.0-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install Pico toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            cmake \
+            ninja-build \
+            gcc-arm-none-eabi \
+            libnewlib-arm-none-eabi \
+            libstdc++-arm-none-eabi-newlib
+
+      - name: Set up Raspberry Pi Pico SDK
+        run: |
+          sdk_path="$HOME/.cache/pico-sdk"
+          if [ ! -f "$sdk_path/pico_sdk_init.cmake" ]; then
+            git clone --depth 1 --branch 2.3.0 --recurse-submodules --shallow-submodules \
+              https://github.com/raspberrypi/pico-sdk.git "$sdk_path"
+          fi
+          echo "PICO_SDK_PATH=$sdk_path" >> "$GITHUB_ENV"
+
+      - name: Configure firmware
+        env:
+          BUILD_DIR: build-${{ matrix.role }}-${{ matrix.hardware }}
+          FIRMWARE_ROLE: ${{ matrix.role }}
+          HARDWARE_OPTION: ${{ matrix.hardware_option }}
+        run: |
+          cmake \
+            -S software/firmware/sorter_interface_firmware \
+            -B "$BUILD_DIR" \
+            -G Ninja \
+            -DPICO_SDK_PATH="$PICO_SDK_PATH" \
+            -DFIRMWARE_ROLE="$FIRMWARE_ROLE" \
+            "-D${HARDWARE_OPTION}=ON"
+
+      - name: Build firmware
+        env:
+          BUILD_DIR: build-${{ matrix.role }}-${{ matrix.hardware }}
+        run: cmake --build "$BUILD_DIR" --parallel 2
+
+      - name: Upload UF2 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.role }}-${{ matrix.hardware }}
+          path: build-${{ matrix.role }}-${{ matrix.hardware }}/sorter_interface_firmware.uf2
+          if-no-files-found: error
+          retention-days: 30

@@ -28,6 +28,29 @@ It is recommended to open this project using Visual Studio Code with the RP2040 
     picotool load -f sorter_interface_firmware.uf2
     ```
 
+## Continuous Integration
+
+GitHub Actions builds the feeder and distribution firmware for the Basically v1.1
+and v1.2 boards on every pull request targeting `dev` or `main` and every push to
+either branch.
+Each successful variant build is available as a downloadable `.uf2` artifact
+from that workflow run for 30 days. These CI artifacts are for testing and
+installation; versioned releases and rollback procedures are not configured yet.
+The workflow also runs host-side unit tests for the CRC utility, COBS, and the
+message processor. They cover protocol round-trips, command dispatch and
+validation, malformed frames, and recovery after invalid input. They run on a
+regular computer and do not require a Pico or other hardware. To run them
+locally without the Pico SDK:
+
+```sh
+cmake -S tests -B build-tests
+cmake --build build-tests
+ctest --test-dir build-tests --output-on-failure
+```
+
+A separate CI job runs the Python sorter backend test suite from
+`software/sorter/backend/tests` using Python 3.12.
+
 ## Custom Build Options
 
 You can customize the firmware build using CMake options:

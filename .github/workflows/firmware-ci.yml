@@ -1,0 +1,207 @@
+name: Firmware CI
+
+on:
+  pull_request:
+    branches:
+      - dev
+      - main
+  push:
+    branches:
+      - dev
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    name: Firmware utility unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure unit tests
+        run: cmake -S software/firmware/sorter_interface_firmware/tests -B build-tests
+
+      - name: Build unit tests
+        run: cmake --build build-tests --parallel 2
+
+      - name: Run unit tests
+        run: ctest --test-dir build-tests --output-on-failure
+
+  sorter-backend-tests:
+    name: Sorter backend tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: software/sorter/backend
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: software/sorter/backend/uv.lock
+
+      - name: Install backend dependencies
+        run: uv sync --locked --group dev
+
+      - name: Run backend tests
+        run: uv run --locked pytest
+
+  build-firmware:
+    name: Build all firmware variants
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Cache Raspberry Pi Pico SDK
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pico-sdk
+          key: pico-sdk-2.3.0-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Install Pico toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            cmake \
+            ninja-build \
+            gcc-arm-none-eabi \
+            libnewlib-arm-none-eabi \
+            libstdc++-arm-none-eabi-newlib
+
+      - name: Set up Raspberry Pi Pico SDK
+        run: |
+          sdk_path="$HOME/.cache/pico-sdk"
+          if [ ! -f "$sdk_path/pico_sdk_init.cmake" ]; then
+            git clone --depth 1 --branch 2.3.0 --recurse-submodules --shallow-submodules \
+              https://github.com/raspberrypi/pico-sdk.git "$sdk_path"
+          fi
+          echo "PICO_SDK_PATH=$sdk_path" >> "$GITHUB_ENV"
+
+      - name: Build feeder v1.1
+        id: build_feeder_v1_1
+        if: always()
+        env:
+          BUILD_DIR: build-feeder-basically-v1-1
+          FIRMWARE_ROLE: feeder
+          HARDWARE_OPTION: HW_BASICALLY_V1_1
+        run: |
+          set -euo pipefail
+          cmake \
+            -S software/firmware/sorter_interface_firmware \
+            -B "$BUILD_DIR" \
+            -G Ninja \
+            -DPICO_SDK_PATH="$PICO_SDK_PATH" \
+            -DFIRMWARE_ROLE="$FIRMWARE_ROLE" \
+            "-D${HARDWARE_OPTION}=ON"
+          cmake --build "$BUILD_DIR" --parallel 2
+
+      - name: Upload feeder v1.1 UF2
+        if: always() && steps.build_feeder_v1_1.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-feeder-basically-v1-1
+          path: build-feeder-basically-v1-1/sorter_interface_firmware.uf2
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build distribution v1.1
+        id: build_distribution_v1_1
+        if: always()
+        env:
+          BUILD_DIR: build-distribution-basically-v1-1
+          FIRMWARE_ROLE: distribution
+          HARDWARE_OPTION: HW_BASICALLY_V1_1
+        run: |
+          set -euo pipefail
+          cmake \
+            -S software/firmware/sorter_interface_firmware \
+            -B "$BUILD_DIR" \
+            -G Ninja \
+            -DPICO_SDK_PATH="$PICO_SDK_PATH" \
+            -DFIRMWARE_ROLE="$FIRMWARE_ROLE" \
+            "-D${HARDWARE_OPTION}=ON"
+          cmake --build "$BUILD_DIR" --parallel 2
+
+      - name: Upload distribution v1.1 UF2
+        if: always() && steps.build_distribution_v1_1.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-distribution-basically-v1-1
+          path: build-distribution-basically-v1-1/sorter_interface_firmware.uf2
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build feeder v1.2
+        id: build_feeder_v1_2
+        if: always()
+        env:
+          BUILD_DIR: build-feeder-basically-v1-2
+          FIRMWARE_ROLE: feeder
+          HARDWARE_OPTION: HW_BASICALLY_V1_2
+        run: |
+          set -euo pipefail
+          cmake \
+            -S software/firmware/sorter_interface_firmware \
+            -B "$BUILD_DIR" \
+            -G Ninja \
+            -DPICO_SDK_PATH="$PICO_SDK_PATH" \
+            -DFIRMWARE_ROLE="$FIRMWARE_ROLE" \
+            "-D${HARDWARE_OPTION}=ON"
+          cmake --build "$BUILD_DIR" --parallel 2
+
+      - name: Upload feeder v1.2 UF2
+        if: always() && steps.build_feeder_v1_2.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-feeder-basically-v1-2
+          path: build-feeder-basically-v1-2/sorter_interface_firmware.uf2
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build distribution v1.2
+        id: build_distribution_v1_2
+        if: always()
+        env:
+          BUILD_DIR: build-distribution-basically-v1-2
+          FIRMWARE_ROLE: distribution
+          HARDWARE_OPTION: HW_BASICALLY_V1_2
+        run: |
+          set -euo pipefail
+          cmake \
+            -S software/firmware/sorter_interface_firmware \
+            -B "$BUILD_DIR" \
+            -G Ninja \
+            -DPICO_SDK_PATH="$PICO_SDK_PATH" \
+            -DFIRMWARE_ROLE="$FIRMWARE_ROLE" \
+            "-D${HARDWARE_OPTION}=ON"
+          cmake --build "$BUILD_DIR" --parallel 2
+
+      - name: Upload distribution v1.2 UF2
+        if: always() && steps.build_distribution_v1_2.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-distribution-basically-v1-2
+          path: build-distribution-basically-v1-2/sorter_interface_firmware.uf2
+          if-no-files-found: error
+          retention-days: 30

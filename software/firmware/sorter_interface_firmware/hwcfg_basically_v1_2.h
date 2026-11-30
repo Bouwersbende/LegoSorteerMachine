@@ -55,6 +55,7 @@ const int digital_input_pins[] = {3, 2};
 
 const uint8_t DIGITAL_OUTPUT_COUNT = 2;
 const int digital_output_pins[] = {1, 6};
+const uint8_t LED_OUTPUT_COUNT = 2;
 const int FAN0_OUTPUT_CHANNEL = -1;
 
 i2c_inst_t* const I2C_PORT = i2c1;

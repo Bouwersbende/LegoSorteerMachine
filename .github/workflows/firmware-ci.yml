@@ -19,6 +19,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  unit-tests:
+    name: Firmware utility unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Configure unit tests
+        run: cmake -S software/firmware/sorter_interface_firmware/tests -B build-tests
+
+      - name: Build unit tests
+        run: cmake --build build-tests --parallel 2
+
+      - name: Run unit tests
+        run: ctest --test-dir build-tests --output-on-failure
+
   build-firmware:
     name: Build ${{ matrix.role }} / ${{ matrix.hardware }}
     runs-on: ubuntu-latest

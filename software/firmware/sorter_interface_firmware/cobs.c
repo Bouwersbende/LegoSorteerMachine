@@ -36,8 +36,11 @@
  * \return Number of bytes written to the message buffer on success, -1 if output buffer is too small, -2 if framing error.
  */
 int COBS_decode(const uint8_t *encoded_buf, uint8_t encoded_size, uint8_t *msg_buf, uint8_t msg_buf_size) {
-    int ret = 0;
     uint8_t i, counter;
+
+    if (encoded_size == 0) {
+        return -2; // Framing error: encoded message must contain a code byte
+    }
 
     int msg_size = encoded_size - 1; // Exclude the initial count byte
     if (msg_size > msg_buf_size) {
@@ -45,6 +48,9 @@ int COBS_decode(const uint8_t *encoded_buf, uint8_t encoded_size, uint8_t *msg_b
     }
 
     counter = encoded_buf[0];
+    if (counter == 0) {
+        return -2; // Framing error: COBS code bytes cannot be zero
+    }
 
     for (i=0; i<msg_size; i++) {
         uint8_t data_byte = encoded_buf[i+1];

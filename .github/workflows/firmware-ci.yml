@@ -36,25 +36,9 @@ jobs:
         run: ctest --test-dir build-tests --output-on-failure
 
   build-firmware:
-    name: Build ${{ matrix.role }} / ${{ matrix.hardware }}
+    name: Build all firmware variants
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - role: feeder
-            hardware: basically-v1-1
-            hardware_option: HW_BASICALLY_V1_1
-          - role: distribution
-            hardware: basically-v1-1
-            hardware_option: HW_BASICALLY_V1_1
-          - role: feeder
-            hardware: basically-v1-2
-            hardware_option: HW_BASICALLY_V1_2
-          - role: distribution
-            hardware: basically-v1-2
-            hardware_option: HW_BASICALLY_V1_2
 
     steps:
       - name: Check out repository
@@ -85,12 +69,15 @@ jobs:
           fi
           echo "PICO_SDK_PATH=$sdk_path" >> "$GITHUB_ENV"
 
-      - name: Configure firmware
+      - name: Build feeder v1.1
+        id: build_feeder_v1_1
+        if: always()
         env:
-          BUILD_DIR: build-${{ matrix.role }}-${{ matrix.hardware }}
-          FIRMWARE_ROLE: ${{ matrix.role }}
-          HARDWARE_OPTION: ${{ matrix.hardware_option }}
+          BUILD_DIR: build-feeder-basically-v1-1
+          FIRMWARE_ROLE: feeder
+          HARDWARE_OPTION: HW_BASICALLY_V1_1
         run: |
+          set -euo pipefail
           cmake \
             -S software/firmware/sorter_interface_firmware \
             -B "$BUILD_DIR" \
@@ -98,16 +85,94 @@ jobs:
             -DPICO_SDK_PATH="$PICO_SDK_PATH" \
             -DFIRMWARE_ROLE="$FIRMWARE_ROLE" \
             "-D${HARDWARE_OPTION}=ON"
+          cmake --build "$BUILD_DIR" --parallel 2
 
-      - name: Build firmware
-        env:
-          BUILD_DIR: build-${{ matrix.role }}-${{ matrix.hardware }}
-        run: cmake --build "$BUILD_DIR" --parallel 2
-
-      - name: Upload UF2 artifact
+      - name: Upload feeder v1.1 UF2
+        if: always() && steps.build_feeder_v1_1.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: firmware-${{ matrix.role }}-${{ matrix.hardware }}
-          path: build-${{ matrix.role }}-${{ matrix.hardware }}/sorter_interface_firmware.uf2
+          name: firmware-feeder-basically-v1-1
+          path: build-feeder-basically-v1-1/sorter_interface_firmware.uf2
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build distribution v1.1
+        id: build_distribution_v1_1
+        if: always()
+        env:
+          BUILD_DIR: build-distribution-basically-v1-1
+          FIRMWARE_ROLE: distribution
+          HARDWARE_OPTION: HW_BASICALLY_V1_1
+        run: |
+          set -euo pipefail
+          cmake \
+            -S software/firmware/sorter_interface_firmware \
+            -B "$BUILD_DIR" \
+            -G Ninja \
+            -DPICO_SDK_PATH="$PICO_SDK_PATH" \
+            -DFIRMWARE_ROLE="$FIRMWARE_ROLE" \
+            "-D${HARDWARE_OPTION}=ON"
+          cmake --build "$BUILD_DIR" --parallel 2
+
+      - name: Upload distribution v1.1 UF2
+        if: always() && steps.build_distribution_v1_1.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-distribution-basically-v1-1
+          path: build-distribution-basically-v1-1/sorter_interface_firmware.uf2
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build feeder v1.2
+        id: build_feeder_v1_2
+        if: always()
+        env:
+          BUILD_DIR: build-feeder-basically-v1-2
+          FIRMWARE_ROLE: feeder
+          HARDWARE_OPTION: HW_BASICALLY_V1_2
+        run: |
+          set -euo pipefail
+          cmake \
+            -S software/firmware/sorter_interface_firmware \
+            -B "$BUILD_DIR" \
+            -G Ninja \
+            -DPICO_SDK_PATH="$PICO_SDK_PATH" \
+            -DFIRMWARE_ROLE="$FIRMWARE_ROLE" \
+            "-D${HARDWARE_OPTION}=ON"
+          cmake --build "$BUILD_DIR" --parallel 2
+
+      - name: Upload feeder v1.2 UF2
+        if: always() && steps.build_feeder_v1_2.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-feeder-basically-v1-2
+          path: build-feeder-basically-v1-2/sorter_interface_firmware.uf2
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build distribution v1.2
+        id: build_distribution_v1_2
+        if: always()
+        env:
+          BUILD_DIR: build-distribution-basically-v1-2
+          FIRMWARE_ROLE: distribution
+          HARDWARE_OPTION: HW_BASICALLY_V1_2
+        run: |
+          set -euo pipefail
+          cmake \
+            -S software/firmware/sorter_interface_firmware \
+            -B "$BUILD_DIR" \
+            -G Ninja \
+            -DPICO_SDK_PATH="$PICO_SDK_PATH" \
+            -DFIRMWARE_ROLE="$FIRMWARE_ROLE" \
+            "-D${HARDWARE_OPTION}=ON"
+          cmake --build "$BUILD_DIR" --parallel 2
+
+      - name: Upload distribution v1.2 UF2
+        if: always() && steps.build_distribution_v1_2.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-distribution-basically-v1-2
+          path: build-distribution-basically-v1-2/sorter_interface_firmware.uf2
           if-no-files-found: error
           retention-days: 30

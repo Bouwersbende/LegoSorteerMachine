@@ -52,6 +52,7 @@ void BusMessageProcessor::handleMessage(const BusMessage &msg, BusMessage &resp)
 
     resp.dev_address = msg.dev_address;
     resp.command = msg.command;
+    resp.channel = msg.channel;
 
     if (_command_tables[table_index] == nullptr ||
         _command_tables[table_index]->commands[command_index].handler == nullptr) {
@@ -99,11 +100,17 @@ void BusMessageProcessor::processIncomingData(char c) {
         if (_rx_buffer_pos < 8) {
             // Empty message, ignore (doesn't even fit the CRC and header)
             _msg_len = 0;
+            _rx_buffer_pos = 0;
             return;
         }
         int res = COBS_decode((uint8_t *)rx_buffer, _rx_buffer_pos, (uint8_t *)_rx_message, sizeof(_rx_message));
         if (res < 0) {
             _msg_len = -1; // Framing error
+            _rx_buffer_pos = 0;
+            return;
+        }
+        if (res < 8) {
+            _msg_len = -1; // Decoded message is too short for the header and CRC
             _rx_buffer_pos = 0;
             return;
         }
@@ -118,6 +125,11 @@ void BusMessageProcessor::processIncomingData(char c) {
         uint32_t calc_crc = crc32(_rx_message, _msg_len - 4);
         if (calc_crc != incoming_crc) {
             _msg_len = -1; // CRC error
+            _rx_buffer_pos = 0;
+            return;
+        }
+        if (_rx_message[3] != _msg_len - 8) {
+            _msg_len = -1; // Payload length does not match the decoded frame
             _rx_buffer_pos = 0;
             return;
         }

@@ -36,10 +36,10 @@ either branch.
 Each successful variant build is available as a downloadable `.uf2` artifact
 from that workflow run for 30 days. These CI artifacts are for testing and
 installation; versioned releases and rollback procedures are not configured yet.
-The workflow also runs host-side unit tests for the CRC utility and COBS. The
-tests cover round-trips with and without embedded zero bytes, CRC validation of
-a framed message, maximum message size, and malformed-frame handling. They run
-on a regular computer and do not require a Pico or other hardware. To run them
+The workflow also runs host-side unit tests for the CRC utility, COBS, and the
+message processor. They cover protocol round-trips, command dispatch and
+validation, malformed frames, and recovery after invalid input. They run on a
+regular computer and do not require a Pico or other hardware. To run them
 locally without the Pico SDK:
 
 ```sh

@@ -48,6 +48,9 @@ cmake --build build-tests
 ctest --test-dir build-tests --output-on-failure
 ```
 
+A separate CI job runs the Python sorter backend test suite from
+`software/sorter/backend/tests` using Python 3.12.
+
 ## Custom Build Options
 
 You can customize the firmware build using CMake options:

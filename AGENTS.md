@@ -13,6 +13,7 @@ images and other assets from the asset service.
 
 | Path | What it is | Read first |
 |---|---|---|
+| `software/bouwersbende/` | Bouwersbende's own additions to the sorter. All our new code goes here | `software/bouwersbende/AGENTS.md` |
 | `software/sorter/backend/` | The machine's Python backend: hardware, vision, state machines, API | `software/README.md` |
 | `software/sorter/frontend/` | The machine's web UI | `software/sorter/frontend/AGENTS.md` |
 | `software/sorter-design-system/` | How the machine's web UI, Hive and the SorterOS pages look: tokens, components, rules, and a site that shows them | `software/sorter-design-system/AGENTS.md` |

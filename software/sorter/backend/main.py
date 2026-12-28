@@ -8,6 +8,10 @@ from pathlib import Path
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
+import sys
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+from bouwersbende import connect
+
 from local_state import get_api_keys
 _saved_api_keys = get_api_keys()
 if _saved_api_keys.get("openrouter"):
@@ -454,6 +458,7 @@ def main() -> None:
         sys.exit(1)
 
     gc = mkGlobalConfig()
+    connect.started(gc)
     db.configure(gc.logger)
     gc.run_recorder = RunRecorder(gc)
     gc.lifetime_stats = LifetimeStatsTracker()

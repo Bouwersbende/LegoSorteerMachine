@@ -1,5 +1,6 @@
 import contextlib
 import time
+from bouwersbende import connect
 from dataclasses import dataclass
 
 
@@ -1151,7 +1152,6 @@ def _bindHardware(irl_interface: IRLInterface, config: IRLConfig, gc: GlobalConf
         else:
             gc.logger.warn("Saved not-in-inventory bin flags don't match layout, ignoring")
 
-    from subsystems.distribution.chute import Chute
 
     if distribution_board is None:
         raise RuntimeError("Distribution board not found — cannot initialize chute homing")
@@ -1165,7 +1165,7 @@ def _bindHardware(irl_interface: IRLInterface, config: IRLConfig, gc: GlobalConf
         raise RuntimeError(
             f"Distribution board chute home input channel {chute_settings.home_pin_channel} is unavailable."
         )
-    irl_interface.chute = Chute(
+    irl_interface.chute = connect.chute_class()(
         gc,
         irl_interface.chute_stepper,
         chute_home_pin,

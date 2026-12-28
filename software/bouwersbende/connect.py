@@ -20,10 +20,14 @@ logger = logging.getLogger(__name__)
 # The Basically files that use our code, from the root of the repo.
 # tests/test_connect.py fails when this list and the code differ.
 TOUCHED_FILES = (
+    "software/sorter/backend/classification/brickognize.py",
     "software/sorter/backend/coordinator.py",
+    "software/sorter/backend/hardware/sorter_interface.py",
+    "software/sorter/backend/irl/config.py",
     "software/sorter/backend/main.py",
     "software/sorter/backend/server/api.py",
     "software/sorter/backend/server/routers/bins.py",
+    "software/sorter/backend/utils/event.py",
     "software/sorter/frontend/src/lib/components/AppHeader.svelte",
 )
 
@@ -35,16 +39,21 @@ def started(gc: Any) -> None:
 
 def stopping(gc: Any) -> None:
     """The backend is shutting down."""
+    from .investigation import recorder
     from .sets import runtime
+
+    _try("closing the investigation recording", recorder.stop)
 
     _try("saving the set counts", runtime.flush)
 
 
 def add_routes(app: Any) -> None:
     """Our web addresses, all under /api/bouwersbende."""
-    from .sets.api import router
+    from .investigation.api import router as investigation
+    from .sets.api import router as sets
 
-    app.include_router(router)
+    app.include_router(sets)
+    app.include_router(investigation)
 
 
 # -- sets -------------------------------------------------------------------
@@ -77,6 +86,49 @@ def empties_bins(clear: Any) -> Any:
         return result
 
     return wrapper
+
+
+# -- investigation ------------------------------------------------------------
+
+
+def cameras_started(gc: Any, camera_service: Any) -> None:
+    """The cameras run: record the classification camera while sorting."""
+
+    def start() -> None:
+        from .investigation import recorder
+
+        capture = camera_service.get_capture_thread_for_role("classification_channel")
+        recorder.start(capture, gc.run_id, gc.logger)
+
+    _try("the investigation recording", start)
+
+
+def piece_changed(piece: Any) -> None:
+    """The engine reports a piece's state."""
+    from .investigation import pieces
+
+    _try("following a piece", pieces.piece_changed, piece)
+
+
+def motor_command(command: dict[str, Any]) -> None:
+    """A motor got a command."""
+    from .investigation import recorder
+
+    _try("recording a motor command", recorder.record_motor_command, command)
+
+
+def brickognize_request(post: Any, *, piece_uuid: str | None, label: str | None) -> Any:
+    """``requests.post`` for a Brickognize question, with the evidence kept."""
+    from .investigation.brickognize import recorded
+
+    return recorded(post, piece_uuid=piece_uuid, label=label)
+
+
+def chute_class() -> type:
+    """The class that drives the chute."""
+    from .investigation.chute import RecordingChute
+
+    return RecordingChute
 
 
 def _try(what: str, action: Any, *args: Any, **kwargs: Any) -> Any:

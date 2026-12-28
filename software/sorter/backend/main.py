@@ -564,6 +564,7 @@ def main() -> None:
         pass
 
     camera_service.start()
+    connect.cameras_started(gc, camera_service)
     _startPerception(gc, irl_config, camera_service)
     # Mode-agnostic: the sample collector runs in every config, gated only by
     # its own enable toggle (persisted). Started after cameras so feeds exist.

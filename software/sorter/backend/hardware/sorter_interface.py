@@ -8,6 +8,7 @@
 import math
 import os
 import time
+from bouwersbende import connect
 import json
 from dataclasses import dataclass
 from typing import Protocol
@@ -159,6 +160,7 @@ def _controlDataRecordCommand(payload: dict) -> None:
         payload["type"] = "cmd"
         payload["t"] = _time.time()
         payload["mono"] = _time.monotonic()
+        connect.motor_command(payload)
         control_data_store.record(payload)
     except Exception:
         pass

@@ -24,6 +24,9 @@ import db
 
 _piece_uuid: contextvars.ContextVar[str | None] = contextvars.ContextVar("investigation_piece", default=None)
 _recorder: "InvestigationRecorder | None" = None
+# On from the moment the backend starts, so the engine's own tests and scripts
+# never write evidence.
+enabled = False
 _MAX_BYTES_DEFAULT = 8 * 1024**3
 _SEGMENT_SECONDS = 5 * 60
 _SEGMENT_BYTES = 512 * 1024**2
@@ -121,6 +124,8 @@ def piece_scope(piece_uuid: str | None) -> Iterator[None]:
 def record_event(kind: str, data: dict[str, Any], *, piece_uuid: str | None = None,
                  run_id: str | None = None, at: float | None = None) -> None:
     """Queue a small structured event; never wait for SQLite on a control path."""
+    if not enabled:
+        return
     event = (
         run_id or _run_id(), piece_uuid if piece_uuid is not None else _piece_uuid.get(),
         kind, float(at if at is not None else time.time()),
@@ -150,7 +155,7 @@ def enqueue_brickognize(*, piece_uuid: str | None, label: str | None,
                         started_at: float, ended_at: float, status_code: int | None,
                         error: str | None, images: list[bytes], response: bytes | None,
                         source_images: list[dict] | None = None) -> None:
-    if not piece_uuid:
+    if not enabled or not piece_uuid:
         return
     payload = (uuid.uuid4().hex, piece_uuid, _run_id(), label, started_at, ended_at,
                status_code, error, images, response, source_images or [])

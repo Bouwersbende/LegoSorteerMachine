@@ -173,6 +173,7 @@ def _startPerception(gc: GlobalConfig, irl_config, camera_service) -> None:
         irl_config=irl_config,
         camera_service=camera_service,
         model_path_lookup=_lookup_model,
+        runtime_factory=connect.detection_runtime,
     )
     service.start()
     gc.perception_service = service

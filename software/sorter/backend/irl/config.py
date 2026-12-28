@@ -121,6 +121,8 @@ def _configureStepper(
 
     Without motor power (NO_POWER_DEVELOPMENT_MODE) the drivers cannot answer,
     so the writes go out unchecked."""
+    if connect.has_own_driver(motor.name):
+        return connect.configure_own_driver(gc, stepper, motor.label, stepper_config, settings, _initCommand)
     verify = not gc.no_power_development_mode
 
     def run(action: str, command):

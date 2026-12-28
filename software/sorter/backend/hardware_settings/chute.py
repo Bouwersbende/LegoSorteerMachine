@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 import machine_toml
+from bouwersbende import connect
 
 CHUTE = "chute"
 
@@ -140,6 +141,7 @@ def readChuteSettings(
     else:
         offset = first_bin_center
         if "first_bin_center" in saved:
+            offset -= connect.half_first_bin(section_width)
             saved.add("first_section_offset_deg")
     saved -= set(LEGACY_GEOMETRY)
     return ChuteSettings(
@@ -187,7 +189,8 @@ def saveChuteSettings(
             if not (_isNumber(pillar) and 0 <= pillar < pitch):
                 raise ValueError(f"pillar_width_deg must be from 0 to under the section pitch, {pitch:g}°.")
             width = pitch - pillar
-            offset = changes.get("first_bin_center", offset)
+            if "first_bin_center" in changes:
+                offset = changes["first_bin_center"] - connect.half_first_bin(float(width))
         if not (_isNumber(width) and 0 < width < pitch):
             raise ValueError(f"section_width_deg must be over 0 and under the section pitch, {pitch:g}°.")
         if not _isNumber(offset):
@@ -215,7 +218,7 @@ def saveChuteSettings(
                 section_width_deg=round(float(width), 4),
                 first_section_offset_deg=round(float(offset), 4),
                 pillar_width_deg=round(pitch - float(width), 4),
-                first_bin_center=round(float(offset), 4),
+                first_bin_center=round(float(offset) + connect.half_first_bin(float(width)), 4),
             )
         if polarity is not None:
             chute["endstop_active_high"] = polarity

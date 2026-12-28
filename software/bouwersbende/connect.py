@@ -20,20 +20,36 @@ logger = logging.getLogger(__name__)
 # The Basically files that use our code, from the root of the repo.
 # tests/test_connect.py fails when this list and the code differ.
 TOUCHED_FILES = (
+    "software/firmware/sorter_interface_firmware/CMakeLists.txt",
+    "software/firmware/sorter_interface_firmware/Stepper.cpp",
+    "software/firmware/sorter_interface_firmware/sorter_interface_firmware.cpp",
     "software/sorter/backend/classification/brickognize.py",
     "software/sorter/backend/coordinator.py",
+    "software/sorter/backend/hardware/bus.py",
     "software/sorter/backend/hardware/sorter_interface.py",
+    "software/sorter/backend/hardware_settings/chute.py",
     "software/sorter/backend/irl/config.py",
     "software/sorter/backend/main.py",
+    "software/sorter/backend/pyproject.toml",
     "software/sorter/backend/server/api.py",
     "software/sorter/backend/server/routers/bins.py",
+    "software/sorter/backend/server/routers/chute.py",
+    "software/sorter/backend/tests/test_settings_survive_restart.py",
     "software/sorter/backend/utils/event.py",
+    "software/sorter/backend/vision/ml/onnx.py",
     "software/sorter/frontend/src/lib/components/AppHeader.svelte",
 )
 
 
 def started(gc: Any) -> None:
     """The backend has its settings and is about to start."""
+    from .hardware import settings
+    from .investigation import recorder
+
+    recorder.enabled = True
+    if settings.fixed_flap():
+        gc.disable_servos = True
+        gc.logger.info("One layer with a fixed closed flap: no servos are used")
     gc.logger.info("Bouwersbende code is connected")
 
 
@@ -129,6 +145,40 @@ def chute_class() -> type:
     from .investigation.chute import RecordingChute
 
     return RecordingChute
+
+
+# -- hardware -----------------------------------------------------------------
+
+
+def has_own_driver(motor: str) -> bool:
+    """Whether this motor has its own step/dir driver, which cannot answer."""
+    from .hardware import settings
+
+    return motor == "chute" and settings.chute_has_own_driver()
+
+
+def configure_own_driver(*args: Any) -> None:
+    from .hardware.chute_driver import configure
+
+    configure(*args)
+
+
+def usb_ids(basically: int) -> tuple[int, ...]:
+    """USB product ids of a control board: Basically's Pico, and our Pico 2."""
+    return (basically, 0x0009)
+
+
+def detection_runtime(**kwargs: Any) -> Any:
+    """What runs the detection model: the Orange Pi's chip or the NVIDIA card."""
+    from .hardware.detection import runtime
+
+    return runtime(**kwargs)
+
+
+def half_first_bin(section_width_deg: float) -> float:
+    from .hardware.chute_angle import half_first_bin as half
+
+    return half(section_width_deg)
 
 
 def _try(what: str, action: Any, *args: Any, **kwargs: Any) -> Any:

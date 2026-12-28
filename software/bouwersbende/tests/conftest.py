@@ -15,4 +15,7 @@ def own_data(tmp_path, monkeypatch):
     monkeypatch.setenv("SET_PROGRESS_SAVES_DIR", str(tmp_path / "runs"))
     monkeypatch.setenv("LOCAL_STATE_DB_PATH", str(tmp_path / "local_state.sqlite"))
     monkeypatch.setenv("MACHINE_SPECIFIC_PARAMS_PATH", str(tmp_path / "machine.toml"))
+    from bouwersbende.investigation import recorder
+
+    monkeypatch.setattr(recorder, "enabled", True)
     return tmp_path

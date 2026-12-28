@@ -35,6 +35,7 @@ import logging
 import os
 from . import cobs
 import serial
+from bouwersbende import connect
 
 import struct
 import time
@@ -339,7 +340,7 @@ class MCUBus:
         import serial.tools.list_ports
 
         ports = serial.tools.list_ports.comports()
-        return [port.device for port in ports if port.vid == vid and port.pid == pid]
+        return [port.device for port in ports if port.vid == vid and port.pid in connect.usb_ids(pid)]
 
     def scan_devices(self, min_address=0, max_address=15) -> list[int]:
         """Scan the bus for devices by sending a ping command to each address in the specified range.

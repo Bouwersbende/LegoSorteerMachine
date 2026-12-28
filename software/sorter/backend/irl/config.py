@@ -1,5 +1,6 @@
 import contextlib
 import time
+from bouwersbende import connect
 from dataclasses import dataclass
 
 
@@ -120,6 +121,8 @@ def _configureStepper(
 
     Without motor power (NO_POWER_DEVELOPMENT_MODE) the drivers cannot answer,
     so the writes go out unchecked."""
+    if connect.has_own_driver(motor.name):
+        return connect.configure_own_driver(gc, stepper, motor.label, stepper_config, settings, _initCommand)
     verify = not gc.no_power_development_mode
 
     def run(action: str, command):
@@ -1151,7 +1154,6 @@ def _bindHardware(irl_interface: IRLInterface, config: IRLConfig, gc: GlobalConf
         else:
             gc.logger.warn("Saved not-in-inventory bin flags don't match layout, ignoring")
 
-    from subsystems.distribution.chute import Chute
 
     if distribution_board is None:
         raise RuntimeError("Distribution board not found — cannot initialize chute homing")
@@ -1165,7 +1167,7 @@ def _bindHardware(irl_interface: IRLInterface, config: IRLConfig, gc: GlobalConf
         raise RuntimeError(
             f"Distribution board chute home input channel {chute_settings.home_pin_channel} is unavailable."
         )
-    irl_interface.chute = Chute(
+    irl_interface.chute = connect.chute_class()(
         gc,
         irl_interface.chute_stepper,
         chute_home_pin,

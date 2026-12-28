@@ -1,5 +1,6 @@
 from typing import Any
 
+from bouwersbende import connect
 from defs.known_object import KnownObject
 from defs.events import (
     ClassificationAttempt,
@@ -38,6 +39,7 @@ def slimKnownObjectForSocket(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def knownObjectToEvent(obj: KnownObject) -> KnownObjectEvent:
+    connect.piece_changed(obj)
     return KnownObjectEvent(
         tag="known_object",
         data=KnownObjectData(

@@ -8,6 +8,8 @@ from pathlib import Path
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
+from bouwersbende import connect
+
 from local_state import get_api_keys
 _saved_api_keys = get_api_keys()
 if _saved_api_keys.get("openrouter"):
@@ -171,6 +173,7 @@ def _startPerception(gc: GlobalConfig, irl_config, camera_service) -> None:
         irl_config=irl_config,
         camera_service=camera_service,
         model_path_lookup=_lookup_model,
+        runtime_factory=connect.detection_runtime,
     )
     service.start()
     gc.perception_service = service
@@ -454,6 +457,7 @@ def main() -> None:
         sys.exit(1)
 
     gc = mkGlobalConfig()
+    connect.started(gc)
     db.configure(gc.logger)
     gc.run_recorder = RunRecorder(gc)
     gc.lifetime_stats = LifetimeStatsTracker()
@@ -561,6 +565,7 @@ def main() -> None:
         pass
 
     camera_service.start()
+    connect.cameras_started(gc, camera_service)
     _startPerception(gc, irl_config, camera_service)
     # Mode-agnostic: the sample collector runs in every config, gated only by
     # its own enable toggle (persisted). Started after cameras so feeds exist.
@@ -732,6 +737,7 @@ def main() -> None:
                 maybeRunSpokeHome,
             )
 
+            connect.before_first_movement(gc, irl)
             shared_state.setHardwareStatus(homing_step="Aligning classification channel...")
             if not maybeRunSpokeHome(gc, irl, irl_config, vision):
                 gc.logger.warning("Classification-channel rev01 spoke home did not complete")
@@ -851,6 +857,8 @@ def main() -> None:
             vision.stop()
         except Exception as exc:
             gc.logger.warning(f"Failed to stop vision during shutdown: {exc}")
+
+        connect.stopping(gc)
 
         try:
             camera_service.stop()

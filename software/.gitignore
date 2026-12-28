@@ -110,6 +110,8 @@ sorter/backend/active_sorting_profile.json
 sorter/backend/sorting_profiles/
 sorter/backend/servo_states.json
 sorter/backend/local_state.sqlite
+sorter/backend/machine_investigation/
+sorter/backend/set_progress_saves/
 sorter/backend/local_state.sqlite-shm
 sorter/backend/local_state.sqlite-wal
 sorter/backend/piece_images/

@@ -25,6 +25,11 @@
 #include "hardware/gpio.h"
 #include "pico/time.h"
 
+// Bouwersbende: a board with a slow step/dir driver sets a longer pulse (CMakeLists.txt).
+#ifndef STEP_PULSE_CYCLES
+#define STEP_PULSE_CYCLES 25
+#endif
+
 Stepper::Stepper(int step_pin, int dir_pin)
     : _step_pin(step_pin), _dir_pin(dir_pin),
       _accel(10000), _max_speed(2000), _min_speed(16),
@@ -237,9 +242,9 @@ void Stepper::stepgen_tick() {
     while (_steps_frac >= STEP_TICK_RATE_HZ || _steps_frac <= -STEP_TICK_RATE_HZ) {
         // Step
         gpio_put(_step_pin, 1);
-        busy_wait_at_least_cycles(25); // Minimum pulse width is 100ns, 1 cycle is 8ns at 125MHz, 25 cycles is 200ns
+        busy_wait_at_least_cycles(STEP_PULSE_CYCLES); // Minimum pulse width is 100ns, 1 cycle is 8ns at 125MHz, 25 cycles is 200ns
         gpio_put(_step_pin, 0);
-        busy_wait_at_least_cycles(25); // Minimum pulse spacing is 100ns, use 200ns for safety
+        busy_wait_at_least_cycles(STEP_PULSE_CYCLES); // Minimum pulse spacing is 100ns, use 200ns for safety
         // Update fractional step counter and total steps moved
         if (_steps_frac >= STEP_TICK_RATE_HZ) {
             _steps_frac -= STEP_TICK_RATE_HZ;

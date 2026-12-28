@@ -2,6 +2,7 @@ from typing import Optional, cast
 import io
 import os
 import requests
+from bouwersbende import connect
 import numpy as np
 import cv2
 from PIL import Image
@@ -61,7 +62,7 @@ def _classifyImages(
     else:
         connect_timeout, read_timeout = API_TIMEOUT_S
     read_timeout = read_timeout + max(0, len(files) - 1) * 2.0
-    response = requests.post(
+    response = connect.brickognize_request(requests.post, piece_uuid=piece_uuid, label=dump_label)(
         API_URL,
         headers=headers,
         files=files,

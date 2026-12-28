@@ -36,7 +36,7 @@ branch `dev`.
 | Save, load and reset runs | `sets` | To move |
 | Pieces to move into the bags, empty bins for a retry | `sets` | To move, together with Basically's "sent back" |
 | BrickLink list of missing parts | `sets` | To move |
-| Full bins pass a part on: 3 to bag 1, 2 to bag 2, the rest to Overig | `sets` | Basically does this for set profiles (`program` with kits). To do: turn our older profiles with `max_count` into that form |
+| Full bins pass a part on: 3 to bag 1, 2 to bag 2, the rest to Overig | `sets` | Nothing to move: Basically does this for set profiles (`program` with kits, Overig as `default`). We make new profiles; old ones with `max_count` do not work here |
 | Investigation page: video and trace per piece | `investigation` | To move |
 | Pico 2 board, firmware build and USB detection | `hardware` | To move |
 | External chute driver, with a slower step signal | `hardware` | To move, setting per machine |

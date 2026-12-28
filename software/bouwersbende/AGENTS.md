@@ -27,33 +27,65 @@ keep merging.
 
 ## Features
 
-Nothing has been moved yet. The old versions are in `Bouwersbende/sorter-v2`,
-branch `dev`.
-
-| Feature | Folder | Status |
+| Feature | Folder | Off or on |
 |---|---|---|
-| Count pieces by hand | `sets` | To move |
-| Save, load and reset runs | `sets` | To move |
-| Pieces to move into the bags, empty bins for a retry | `sets` | To move, together with Basically's "sent back" |
-| BrickLink list of missing parts | `sets` | To move |
-| Full bins pass a part on: 3 to bag 1, 2 to bag 2, the rest to Overig | `sets` | Nothing to move: Basically does this for set profiles (`program` with kits, Overig as `default`). We make new profiles; old ones with `max_count` do not work here |
-| Investigation page: video and trace per piece | `investigation` | To move |
-| Pico 2 board, firmware build and USB detection | `hardware` | To move |
-| External chute driver, with a slower step signal | `hardware` | To move, setting per machine |
-| Fixed closed flap without servos | `hardware` | To move, setting per machine |
-| Chute angle of the first bin | `hardware` | To move, offer to Basically |
-| Rejected pieces to a real discard bin | `discard` | To move, setting per machine: off once a machine has moving flaps |
+| Count pieces by hand; save, load and reset runs | `sets` | Always on |
+| Pieces to move into the bags, empty bins for a retry, BrickLink list | `sets` | Always on |
+| Investigation page: video and trace per piece | `investigation` | Always on |
+| Pico 2 board: firmware and USB detection | `hardware` | By the firmware on the board |
+| Chute with its own step/dir driver | `hardware` | Setting per machine |
+| Fixed closed flap, without servos | `hardware` | Setting per machine |
+| Middle of the first bin in older chute settings | `hardware` | Always on; offer to Basically |
+| Detection on a PC with an NVIDIA card | `hardware` | By the model file: `.onnx` or `.rknn` |
+| Rejected pieces to a real discard bin | `discard` | Setting per machine |
 
-Later or undecided:
+The pages are in `software/sorter/frontend/src/routes/bouwersbende`, their parts
+in `software/sorter/frontend/src/lib/bouwersbende`.
+
+Basically already does this: a full bin passes a part on, 3 to bag 1, 2 to bag 2
+and the rest to Overig. It needs a set profile (`program` with kits, Overig as
+`default`). Old profiles with `max_count` do not work here.
+
+Later:
 
 - One piece at a time on the classification channel: test Basically's version first.
-- Detection on a PC with an NVIDIA card: only if a machine runs on a PC.
 - Training video: will be built again for the training app.
+
+## Settings per machine
+
+In that machine's `machine.toml`. Leave them out and the machine works the way
+Basically made it. Restart after a change.
+
+```toml
+[servo]
+fixed_closed_single_layer = true   # one layer, its flap fixed closed, no servos
+
+[stepper_driver_uart]
+chute = false                      # the chute has its own driver, such as a DM542
+
+[discard]
+enabled = true                     # default: on with a fixed flap, else off
+accept_oversize = false            # the discard bin also takes too big pieces
+```
+
+Choose the discard bin on the Sets page. Without a usable discard bin the machine
+holds the piece and asks for help. Once a machine has moving flaps: remove
+`fixed_closed_single_layer`, and rejected pieces go to the bucket again.
+
+## Firmware for the Pico 2 board
+
+```sh
+make -C software/bouwersbende/hardware/firmware
+```
+
+This builds for a Pico 2 (RP2350). Use `PICO_BOARD=pico` for an older Pico. Check
+the pins in `hwcfg_pico2_custom.h` against the wiring first. Do not install
+firmware from the machine's firmware page: that is Basically's, for their board.
 
 ## Tests
 
-From `software`:
+From `software/sorter/backend`:
 
 ```sh
-python -m unittest discover -s bouwersbende/tests -t .
+uv run pytest ../../bouwersbende/tests tests
 ```

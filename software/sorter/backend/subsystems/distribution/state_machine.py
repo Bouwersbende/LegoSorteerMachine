@@ -1,13 +1,13 @@
 from subsystems.shared_variables import SharedVariables
 from .states import DistributionState
 from .idle import Idle
-from .positioning import Positioning
 from .ready import Ready
 from .sending import Sending
 from irl.bin_layout import DistributionLayout
 from irl.config import IRLInterface
 from global_config import GlobalConfig
 from sorting_profile import SortingProfile
+from bouwersbende import connect
 import queue
 
 
@@ -34,7 +34,7 @@ class DistributionStateMachine:
         self.current_state = DistributionState.IDLE
         self.states_map = {
             DistributionState.IDLE: Idle(irl, gc, shared),
-            DistributionState.POSITIONING: Positioning(
+            DistributionState.POSITIONING: connect.positioning_class()(
                 irl, gc, shared, self.chute, layout, sorting_profile, event_queue
             ),
             DistributionState.READY: Ready(irl, gc, shared),

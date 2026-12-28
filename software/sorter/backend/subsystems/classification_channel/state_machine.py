@@ -1,5 +1,6 @@
 import time
 
+from bouwersbende import connect
 from global_config import GlobalConfig
 from irl.config import IRLConfig, IRLInterface
 from piece_transport import ClassificationChannelTransport
@@ -49,14 +50,11 @@ class ClassificationChannelStateMachine:
         self.event_queue = event_queue
         self.transport = transport
         self.irl_config = irl_config
-        from subsystems.classification_channel.two_piece import (
-            TwoPieceClassificationChannel,
-        )
         from subsystems.classification_channel.two_piece.context import (
             SimpleStateMachineRev01Context,
         )
 
-        self._two_piece = TwoPieceClassificationChannel(
+        self._two_piece = connect.classification_channel_class()(
             irl,
             irl_config,
             gc,

@@ -737,6 +737,7 @@ def main() -> None:
                 maybeRunSpokeHome,
             )
 
+            connect.before_first_movement(gc, irl)
             shared_state.setHardwareStatus(homing_step="Aligning classification channel...")
             if not maybeRunSpokeHome(gc, irl, irl_config, vision):
                 gc.logger.warning("Classification-channel rev01 spoke home did not complete")

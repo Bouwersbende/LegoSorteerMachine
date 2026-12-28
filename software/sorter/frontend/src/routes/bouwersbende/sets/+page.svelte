@@ -21,6 +21,7 @@
 	import Panel from '$lib/components/ui/Panel.svelte';
 	import PartTile from '$lib/components/ui/PartTile.svelte';
 	import Badge from '$lib/components/ui/Badge.svelte';
+	import DiscardBin from '$lib/bouwersbende/DiscardBin.svelte';
 	import SavedRuns from '$lib/bouwersbende/SavedRuns.svelte';
 	import type { RunSummary } from '$lib/bouwersbende/savedRuns';
 	import { partImageUrl } from '$lib/bouwersbende/partImage';
@@ -484,6 +485,8 @@
 
 		{#if error}<Alert tone="danger">{error}</Alert>{/if}
 		{#if notice}<Alert tone="success">{notice}</Alert>{/if}
+
+		<DiscardBin baseUrl={activeBaseUrl} {categoryName} onerror={(message) => (error = message)} />
 
 		{#if !is_set_based}
 			<EmptyState title="The active sorting profile is not set-based">

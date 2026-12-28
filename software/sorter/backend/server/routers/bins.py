@@ -450,7 +450,7 @@ def assign_bin_categories(
         if not category_id or category_id in cleaned:
             continue
         # MISC is the virtual discard passthrough, never a physical bin.
-        if category_id == MISC_CATEGORY:
+        if category_id == MISC_CATEGORY and not connect.has_discard_bin():
             raise HTTPException(
                 status_code=400,
                 detail="Misc is the discard passthrough and cannot be assigned to a bin.",

@@ -1,4 +1,5 @@
 import time
+from bouwersbende import connect
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -158,7 +159,8 @@ def clearChannelByAdvancing(
         C4_TRAVEL_SIGN * abs(step_output_deg)
     )
 
-    openAllLayerDoors(gc, irl, label)
+    if not connect.aim_at_discard_bin(gc, irl):
+        openAllLayerDoors(gc, irl, label)
 
     if occupied is None:
         gc.logger.info(

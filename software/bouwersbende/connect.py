@@ -34,6 +34,9 @@ TOUCHED_FILES = (
     "software/sorter/backend/server/api.py",
     "software/sorter/backend/server/routers/bins.py",
     "software/sorter/backend/server/routers/chute.py",
+    "software/sorter/backend/subsystems/classification_channel/state_machine.py",
+    "software/sorter/backend/subsystems/classification_channel/two_piece/channel_clear.py",
+    "software/sorter/backend/subsystems/distribution/state_machine.py",
     "software/sorter/backend/tests/test_settings_survive_restart.py",
     "software/sorter/backend/utils/event.py",
     "software/sorter/backend/vision/ml/onnx.py",
@@ -65,11 +68,13 @@ def stopping(gc: Any) -> None:
 
 def add_routes(app: Any) -> None:
     """Our web addresses, all under /api/bouwersbende."""
+    from .discard.api import router as discard
     from .investigation.api import router as investigation
     from .sets.api import router as sets
 
     app.include_router(sets)
     app.include_router(investigation)
+    app.include_router(discard)
 
 
 # -- sets -------------------------------------------------------------------
@@ -179,6 +184,47 @@ def half_first_bin(section_width_deg: float) -> float:
     from .hardware.chute_angle import half_first_bin as half
 
     return half(section_width_deg)
+
+
+# -- discard ------------------------------------------------------------------
+
+
+def has_discard_bin() -> bool:
+    """Whether rejected pieces go to a real bin on this machine."""
+    from .discard import settings
+
+    return settings.enabled()
+
+
+def before_first_movement(gc: Any, irl: Any) -> None:
+    """The motors are ready and nothing has moved yet."""
+    from .discard.startup import before_first_movement as check
+
+    check(gc, irl)
+
+
+def positioning_class() -> type:
+    """What picks a bin for a piece and aims the chute and flaps at it."""
+    from .discard.positioning import DiscardPositioning
+
+    return DiscardPositioning
+
+
+def classification_channel_class() -> type:
+    from .discard.sweep import DiscardClassificationChannel
+
+    return DiscardClassificationChannel
+
+
+def aim_at_discard_bin(gc: Any, irl: Any) -> bool:
+    """Before the channel turns itself empty. False: this machine has no
+    discard bin, so open every flap. Raises when the bin cannot be reached."""
+    if not has_discard_bin():
+        return False
+    from .discard.sweep import aim
+
+    aim(gc, irl)
+    return True
 
 
 def _try(what: str, action: Any, *args: Any, **kwargs: Any) -> Any:

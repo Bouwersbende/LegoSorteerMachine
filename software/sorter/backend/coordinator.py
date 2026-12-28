@@ -5,6 +5,7 @@ from vision import VisionManager
 from sorting_profile import mkSortingProfile
 import queue
 import time
+from bouwersbende import connect
 from piece_transport import ClassificationChannelTransport
 from subsystems.bus import TickBus
 
@@ -71,9 +72,8 @@ class Coordinator:
 
         self.gc.set_progress_tracker = None
         if self.sorting_profile.is_set_based and self.sorting_profile.set_inventories:
-            from set_progress import SetProgressTracker
-
-            self.gc.set_progress_tracker = SetProgressTracker(
+            self.gc.set_progress_tracker = connect.set_tracker(
+                self.gc,
                 self.sorting_profile.set_inventories,
                 self.sorting_profile.artifact_hash,
             )

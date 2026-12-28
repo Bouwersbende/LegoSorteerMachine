@@ -25,6 +25,7 @@ from local_state import (
 )
 from toml_config import getMachineNickname, setMachineNickname
 from server.set_progress_sync import getSetProgressSyncWorker
+from bouwersbende import connect
 from server.waveshare_inventory import get_waveshare_inventory_manager
 from server.security import is_ui_origin_allowed
 
@@ -191,6 +192,7 @@ app.include_router(versions_router)
 app.include_router(status_ping_router)
 app.include_router(zones_router)
 app.include_router(leds_router)
+connect.add_routes(app)
 
 # ---------------------------------------------------------------------------
 # Lifecycle

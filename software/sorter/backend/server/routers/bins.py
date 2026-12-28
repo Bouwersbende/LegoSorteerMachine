@@ -50,6 +50,7 @@ from server.routers.chute import _chute_move, _chute_settings_from_config
 from server.routers.steppers import _ensure_not_homing
 from sorting_profile import MISC_CATEGORY, categoryResolver
 from subsystems.distribution.chute import BinAddress
+from bouwersbende import connect
 from toml_config import getBinAssignmentConfig, setBinAssignmentConfig
 
 router = APIRouter()
@@ -338,6 +339,7 @@ def auto_assign_bins(*, overlap: bool, window_days: float = 7.0) -> dict[str, An
     }
 
 
+@connect.empties_bins
 def clear_bin_category_assignments(
     *,
     scope: str,
@@ -481,6 +483,7 @@ def assign_bin_categories(
     }
 
 
+@connect.empties_bins
 def clear_bin_contents(
     *,
     scope: str,

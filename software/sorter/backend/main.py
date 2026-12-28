@@ -8,8 +8,6 @@ from pathlib import Path
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
-import sys
-sys.path.append(str(Path(__file__).resolve().parents[2]))
 from bouwersbende import connect
 
 from local_state import get_api_keys
@@ -856,6 +854,8 @@ def main() -> None:
             vision.stop()
         except Exception as exc:
             gc.logger.warning(f"Failed to stop vision during shutdown: {exc}")
+
+        connect.stopping(gc)
 
         try:
             camera_service.stop()

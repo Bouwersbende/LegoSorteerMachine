@@ -19,6 +19,7 @@
 	import { machineDowntime } from '$lib/stores/machineDowntime.svelte';
 	import { userConfig } from '$lib/stores/userConfig.svelte';
 	import { recordsViews } from '$lib/records/tabs';
+	import { bouwersbendePages } from '$lib/bouwersbende/nav';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import House from '@lucide/svelte/icons/house';
 	import Pause from '@lucide/svelte/icons/pause';
@@ -318,6 +319,7 @@
 	items={[
 		{ href: '/', label: 'Dashboard' },
 		{ href: '/bins', label: 'Bins' },
+		...bouwersbendePages,
 		{ href: '/3d', label: '3D' },
 		{ href: '/profiles', label: 'Profiles' },
 		{

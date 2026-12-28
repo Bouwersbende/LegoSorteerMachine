@@ -36,6 +36,7 @@ branch `dev`.
 | Save, load and reset runs | `sets` | To move |
 | Pieces to move into the bags, empty bins for a retry | `sets` | To move, together with Basically's "sent back" |
 | BrickLink list of missing parts | `sets` | To move |
+| Full bins pass a part on: 3 to bag 1, 2 to bag 2, the rest to Overig | `sets` | Basically does this for set profiles (`program` with kits). To do: turn our older profiles with `max_count` into that form |
 | Investigation page: video and trace per piece | `investigation` | To move |
 | Pico 2 board, firmware build and USB detection | `hardware` | To move |
 | External chute driver, with a slower step signal | `hardware` | To move, setting per machine |
@@ -47,8 +48,6 @@ Later or undecided:
 
 - One piece at a time on the classification channel: test Basically's version first.
 - Detection on a PC with an NVIDIA card: only if a machine runs on a PC.
-- Maximum number per part: not needed for the Overig bin, which is the default
-  category of the sorting profile.
 - Training video: will be built again for the training app.
 
 ## Tests
